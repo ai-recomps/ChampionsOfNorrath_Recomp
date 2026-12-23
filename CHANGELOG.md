@@ -1,0 +1,223 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
+[Semantic Versioning](https://semver.org/). A release's section is the release notes' "What's new" and the launcher's.
+
+## [Unreleased]
+
+What the port does so far, from your own USA disc (SLUS-20565):
+
+### Added
+- The game's EE code recompiled to C++ on BozoEngine, every Sony library answered natively, and the disc's sound
+  modules (SDRDRV, LIBSD, HELLO) translated at build time and run natively: no emulated GS, VU or IOP hardware, nothing
+  read from GS, GIF or VIF packets.
+- The game in a window held to the PC's clock at 60 frames a second, through the start-up screens, character creation,
+  cutscenes and into Kelethin; the game's random numbers seeded from the real-time clock.
+- Textures decoded at run time from the disc image's `.TEX` files (all 650,820 decode): no texture pack to build.
+- 3D drawn natively from the game's own data: level geometry lit by the level's lights, scenery models, characters with
+  their equipment, character lighting and shadows, environment-mapped surfaces, water tiles, floor decals, glow halos,
+  sky domes and the background layer.
+- Effects drawn natively: particle sprites, line particles, face sprites, weapon trails, spark lines and web strands,
+  heat haze, screen fades and flashes, the level's clear colour.
+- 2D drawn natively: the game's sprites and font, menus, dialogs, the HUD, untextured boxes and the automap (full
+  screen and corner) with its fog of war, markers and icons.
+- Movies decoded by BozoEngine and shown as the window's backdrop (not exercised yet).
+- Save states: F5 saves, F7 loads and F6 picks the slot in the window; `--save-state`, `--load-state` and `--dump-ram`
+  on the runners.
+- Cheats: a Cheats tab in the settings window (F2) and the `CON_*` launch switches (invulnerable, the developers' pause
+  menu, infinite mana, gold, experience, level warp).
+- CoN Launcher (`con-launcher` on Linux): checks your disc image, builds the game from it on your PC
+  (`scripts/con_build.py`, keeping the image as `game/disc.iso`), starts it, checks for updates and installs them; the
+  build kit, release and update tools.
+- `con-headless --drive`: a run stepped from a script (pad states, frames, memory, save states, calls of the game's
+  own functions), its Python client and a reader of the game's state (objects, players, story flags, dialogs).
+- Scripted gameplay checks for the Act I route to Gnomehub, two to four local players, all 63 warp destinations
+  and selected quests in Acts II to V.
+- CI: CoN's tests, the launcher and the release tools' tests on Linux and Windows, and every source of the game
+  itself compiled on both (`con_compile_check`, against a stand-in for the code generated from the disc).
+
+### Fixed
+- Fire glows draw behind the flames so the translucent glow no longer dims the bright centre.
+- Timed controller presses release the same pad that received the input.
+- Water levels no longer abort (the water simulation is stepped natively).
+- Random maps load (the game's `sqrt` uses its software doubles).
+- Sound effects: the reverb's echo and delay settings are kept for the echo and delay modes only, as the console's
+  library does (BozoEngine 0.7.63, which the build now downloads).
+
+### Known issues
+- Not played by hand yet; the sound has been measured but not listened to.
+- The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
+  itself.
+- Movies are not exercised.
+
+## [0.1.0-rc25] - 2026-12-24
+
+### Changed
+- Windows: updating no longer happens in the background. The launcher closes, a window shows each step, and the launcher
+  opens again. Only files that changed are replaced (a handful instead of all 3,700). This is also less likely to be
+  mistaken for malware by an antivirus. It counts for updates from this version on: the installed launcher does the update.
+- The launcher looks for updates on a public GitHub page and no longer carries an access key. rc24 and older look at the
+  old address, so they do not see releases that are only on GitHub: install this version by hand once.
+- Online play has no built-in relay any more: type the relay's address on the Multiplayer page once. An address already
+  saved stays.
+
+## [0.1.0-rc24] - 2026-12-23
+
+Test release.
+
+### Fixed
+- A controller that calls itself a guitar (some adapters and copies do) did nothing at all since rc22. And one stray press
+  from another device could leave your controller without a player. Now, when you play alone, the controller you press a
+  button on is player 1.
+- The log says which version is running, which controllers were found and pressed, and when the window has no focus.
+- Healing, Minor Healing, Holy Shield and Hammer of Wrath: your character and those nearby no longer vanish inside the
+  column of light, with either camera.
+- Over-the-shoulder camera: Charge, Bash and Shield Bash go towards the crosshair.
+
+## [0.1.0-rc23] - 2026-12-23
+
+Test release.
+
+### Fixed
+- Over-the-shoulder camera: an enemy or villager standing between the camera and your character fades out instead of
+  covering the view.
+- Over-the-shoulder camera: damage numbers, prompts and markers of things behind the camera no longer show up in the
+  middle of the picture.
+- Over-the-shoulder camera: the loading screen after dying could stay up five seconds longer than with the classic
+  camera. It now goes as soon as the level is ready.
+
+## [0.1.0-rc22] - 2026-12-23
+
+Test release.
+
+### Added
+- Display page: Texture Detail (Original, 2x, 4x: larger copies of the world's and characters' textures, with a fine
+  grain where the texture is rough), Surface Relief (stones and bark lit as if they had depth) and Sharpness.
+
+### Changed
+- Anti-Aliasing 4x, Texture Smoothing 16x and Texture Detail 2x are on by default. A player whose video settings were
+  saved by an older version keeps those and can turn these on on the Display page.
+
+### Fixed
+- A controller did nothing when Windows listed another one before it: the prompts showed its buttons, but it was player 2.
+  The first controller to press a button is now player 1, and guitars and drum kits play nobody unless Assign Controllers
+  gives them a player.
+- Cut-out plants no longer have black outlines.
+
+## [0.1.0-rc21] - 2026-12-23
+
+Test release.
+
+### Added
+- An over-the-shoulder camera: Options > Gameplay > Camera, or `CON_CAMERA=shoulder`. The right stick looks around and up
+  and down, the left stick walks and attacks in every direction as seen from the camera, and walls push the camera in.
+  A creature or a palm leaf the camera is in is not drawn. Single player; co-op and cutscenes keep the game's own camera.
+- With that camera, a crosshair for bows and aimed spells. Shots and spells go where the camera looks.
+
+### Changed
+- Water and lava take much less time to draw where a lot of it is in view.
+
+### Fixed
+- Scenery past the game's far distance drew in front of everything near instead of behind it (`con-fixes-6`).
+
+## [0.1.0-rc20] - 2026-12-23
+
+Test release.
+
+### Changed
+- Preparing the game is much faster: on the development PC 25 s instead of 57 s on Linux (97 s when the launcher was
+  started from Steam), and about 34 s for the Windows build under Wine. The download now has the libraries that are the
+  same for everybody ready-made (SDL3; on Windows also the engine and the recompiler), and the rest compiles faster. A
+  PC the ready-made libraries do not fit compiles them itself, as before.
+
+### Fixed
+- Character selection and other close-ups are no longer nearly black with Depth Shading on (rc19's new lighting).
+- Started from Steam, the build no longer loads Steam's overlay into every compiler process.
+
+## [0.1.0-rc19] - 2026-12-23
+
+Test release.
+
+### Added
+- Picture options on the Display page (Options in the main and pause menus): Color Saturation, Contrast, Gamma, Glow
+  and Depth Shading. They change the 3D picture at once, leave the HUD and menus alone, and are saved.
+- Better lighting, on by default: Depth Shading darkens corners, cracks and the ground where things stand; Glow
+  spreads light from flames, spells and bright surfaces. To get the original picture back, set both to Off and the
+  three percentages to 100%.
+
+## [0.1.0-rc18] - 2026-12-23
+
+Test release.
+
+### Changed
+- The game always starts at the title screen. Online play starts only when you pick Multiplayer and then Start Game or
+  Join Game, in the same run: no more quitting and relaunching. A `net.ini` saved by rc12 to rc17 no longer skips the
+  title screen; its room code and relay are kept. The Off mode is gone, there is nothing left to switch off.
+- If the relay cannot be reached or the room is not open, the Online page stays up and says why. Back stops connecting.
+- After Exit Multiplayer the title screen is back, for single-player or another online game.
+- The Online page looks the relay's address up in the background, about once a minute, instead of on every redraw.
+
+## [0.1.0-rc17] - 2026-12-23
+
+Test release.
+
+### Fixed
+- The intro logos advance on their own again. rc16's pad-skip change also removed their automatic advance, so
+  without a button press the game could stay on the SOE logo indefinitely. The SOE and Snowblind logos now advance
+  in their original time again, and any button still skips either logo at any time. A press that skips the logos is
+  spent on the skip; press again at the save prompt (X/Space, or A on an Xbox pad). Verified with scripted input in
+  the headless and offscreen builds and with a virtual Xbox pad under Wine, directly and through CoN Launcher.
+
+## [0.1.0-rc16] - 2026-12-22
+
+Test release.
+
+### Fixed
+- Any button now skips the SOE and Snowblind intro logos at any time. The game checked the pad for a skip only during
+  the first 301 frames (about five seconds); a press during the rest of the logos did nothing until the save prompt
+  about ten seconds in. A press that skips the logos is spent on the skip; press again at the save prompt.
+
+### Known issue
+- This change also removed the intro logos' automatic advance: without a button press the game could stay on the SOE
+  logo. Superseded by rc17.
+
+## [0.1.0-rc15] - 2026-12-22
+
+Test release.
+
+### Changed
+- Building the game from the disc is several times faster: the Windows kit uses pinned CMake check results (configure
+  about 5 s instead of 4+ minutes under Wine); generated code is built with the compiler's fast setting (`-O0
+  -fomit-frame-pointer` under Clang, `-Og` under GCC) and one precompiled header; and Linux prefers Clang when
+  installed. A clean Linux player build went from 163 s to 48 s (GCC-only fallback: 102 s), and the Windows kit under
+  Wine from about 370 s to 69 s. Headless Kelethin runs at about 130 fps and an offscreen 1280x720 window keeps its
+  60 fps pacing.
+
+## [0.1.0-rc14] - 2026-12-22
+
+Test release.
+
+### Fixed
+- The launcher's update check orders test releases by their number: with "Get test releases" ticked, rc13 is newer
+  than rc12 and rc9 (plain text order put rc9 last and offered it as the update). Tested by
+  `launcher/tests/update_order_tests.cpp`.
+
+## [0.1.0-rc13] - 2026-12-22
+
+Test release.
+
+### Changed
+- Smaller packages: only the files a player's build reads are shipped. The Windows zip falls from 8,919 files to
+  3,677 (about 125 MB to 99 MB) and the Linux tar from 2,575 to 2,272 entries (about 14.6 MB to 10.3 MB): `source\`
+  keeps no tests, docs, tools or launcher source (all are in the repository at this release's commit), and the
+  Windows `kit\` keeps only the toolchain, CMake modules, headers, import libraries, FFmpeg headers and Python
+  modules a verified player build reads. Unzip into a fresh folder for the smaller folder on disk: unzipping over an
+  older release leaves its old kit files behind (they are harmless). `-sources.zip` is unchanged (the toolchain's
+  and FFmpeg's corresponding sources).
+- The launcher now refuses to prepare or play when `source\release.ini` is another version than the launcher itself
+  (a launcher copied over an older release folder, or an update that stopped partway) and says so; it can no longer
+  silently build the old code.
+- Windows: includes rc12's black-screen fix (BozoEngine 0.7.64's 64-bit Clang stop handling, `con-fixes-3`), still
+  not yet confirmed on a real Windows PC; online play is on by default (Host) in the window (single-player:
+  Options > Online > Mode Off, or `net.ini`, then relaunch). rc11's local co-op for two to four players and the
+  fixes for five race/class pairs that froze on entering the first level are included.

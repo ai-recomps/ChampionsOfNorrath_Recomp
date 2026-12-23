@@ -1,0 +1,47 @@
+# Game data and anything derived from it
+/game
+/generated/
+/build/
+*.iso
+*.ISO
+*.bin
+*.cue
+*.chd
+*.AFS
+*.OLK
+*.IRX
+*.irx
+*.IMG
+*.elf
+SLUS_*
+SYSTEM.CNF
+disc/
+iso/
+mc0/
+mc1/
+recomp/output/
+recomp/ghidra/
+*.sfd
+*.rgba
+!docs/branding/norrath_icon_128.rgba
+*.gstrace
+*.wav
+*.png
+!docs/branding/*.png
+*.log
+runs/
+*.ELF
+*.GOB
+*.TEX
+*.VAT
+*.pack
+
+# The BozoEngine release cmake/bozo_engine.json pins (cmake/bozo_engine_fetch.cmake)
+/BozoEngine/
+/.BozoEngine-unpack/
+
+# Python caches (the release tools and their tests)
+__pycache__/
+
+# Never commit an access token
+.*_token
