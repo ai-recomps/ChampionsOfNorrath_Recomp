@@ -1325,7 +1325,7 @@ Install
   3. Click "Select your disc image..." and pick your disc image.
   4. Click "Prepare the game". It takes a while, once (compiling the game's code). You can stop it; it continues
      later. The game keeps your disc image as game\\disc.iso: a link when it is on the same drive, else a copy.
-  5. Click "Play". In the game, F2 opens the settings (controls, video, cheats).
+  5. Click "Play". The settings are in the game's own Options menu (main or pause menu).
 
 Your saves and settings
   %APPDATA%\\CoN_Recomp (the launcher's Maintenance tab opens it). They stay when you update.
@@ -1373,7 +1373,7 @@ Installation
   4. Cliquez sur « Préparer le jeu ». Cela prend un moment, une seule fois (compilation du code du jeu). Vous pouvez
      l'arrêter ; la suite reprendra. Le jeu garde votre image disque en game\\disc.iso : un lien si elle est sur le même
      disque, sinon une copie.
-  5. Cliquez sur « Jouer ». En jeu, F2 ouvre les réglages (commandes, vidéo, triches).
+  5. Cliquez sur « Jouer ». Les réglages sont dans le menu Options du jeu (menu principal ou pause).
 
 Vos sauvegardes et réglages
   %APPDATA%\\CoN_Recomp (l'onglet Maintenance du lanceur l'ouvre). Ils restent lors d'une mise à jour.
@@ -1444,7 +1444,7 @@ Install
   3. Click "Select your disc image..." and pick your disc image.
   4. Click "Prepare the game". It takes a while, once (compiling the game's code). You can stop it; it continues
      later. The game keeps your disc image as game/disc.iso: a link when it is on the same drive, else a copy.
-  5. Click "Play". In the game, F2 opens the settings (controls, video, cheats).
+  5. Click "Play". The settings are in the game's own Options menu (main or pause menu).
   Without the launcher: python3 source/scripts/con_build.py --disc <your image> --out build --game game, then
   game/play_con.sh.
 

@@ -399,6 +399,8 @@ struct App
 
         cfg.load(p.launcherIni);
         video.load(p.videoIni);
+        if (cfg.disc.empty() && exists(p.iso))
+            cfg.disc = p.iso; // launcher.ini is gone, the game's own copy of the disc is not
 
         if (!exists(p.script))
             missingPart = plat::str(fs::path(L"source") / L"scripts" / L"con_build.py");
@@ -613,7 +615,9 @@ struct App
     bool sourceMismatch() const { return std::strcmp(kVersion, "dev") != 0 && sourceVersion != kVersion; }
 
     std::string elf() const { return plat::str(plat::path(p.game) / L"SLUS_205.65"); }
-    bool built() const { return exists(p.gameExe) && exists(elf()); }
+    bool built() const { return exists(p.gameExe) && exists(elf()) && exists(p.iso); }
+    // The game keeps a copy of the disc: con_build uses that one when the player's image was moved or deleted.
+    bool haveDisc() const { return exists(cfg.disc) || exists(p.iso); }
     void saveConfig() { cfg.save(p.launcherIni); }
 
     std::vector<std::string> pythonArgs() const { return {"-I", "-X", "utf8", p.script}; }
@@ -680,6 +684,9 @@ struct App
             discError = "This copy differs from the original disc: modified or damaged. Make a fresh copy of your disc.";
         else if (err.find("does not exist") != std::string::npos)
             discError = "This file is no longer there.";
+        else if (err.find("incomplete") != std::string::npos || err.find("truncated") != std::string::npos)
+            discError = "This copy of the disc is not complete: a part of the game is missing. Make a new copy of the whole disc "
+                        "(both layers, about 8.3 GB).";
         else
             discError = "This file is not a PS2 disc image.";
     }
@@ -814,12 +821,13 @@ struct App
     // -- the game
 
     // The Play button. After an update the game folder still holds the old version's game: it is built again first
-    // (only what changed), then started. Playing the old build would keep the bugs the update fixed.
+    // (only what changed), then started. Playing the old build would keep the bugs the update fixed. When that build
+    // stopped or failed, Play starts the game there is.
     void playOrRebuild()
     {
         if (gameRunning || building || !built() || sourceMismatch())
             return;
-        if (!codeChanged())
+        if (!codeChanged() || cfg.buildPending)
         {
             play();
             return;
@@ -1052,6 +1060,12 @@ static void drawFailed(App &app, float inner)
     ImGui::SameLine(0, S(12));
     if (ui::button("Change disc image", ImVec2(0, S(52))))
         app.pickDisc();
+    if (app.built())
+    {
+        gap(10);
+        if (ui::button("Play the game as it was", ImVec2(0, S(52)), ui::Kind::Normal, !app.gameRunning))
+            app.play();
+    }
 }
 
 static void drawSourceMismatch(App &app, float inner);
@@ -1061,7 +1075,7 @@ static void drawReady(App &app, float inner)
     const bool built = app.built();
     if (app.sourceMismatch())
         drawSourceMismatch(app, inner);
-    else if (built && !app.cfg.buildPending)
+    else if (built)
     {
         const ImVec2 start = ImGui::GetCursorScreenPos();
         const bool stale = app.codeChanged();
@@ -1070,7 +1084,9 @@ static void drawReady(App &app, float inner)
         ImGui::SetItemDefaultFocus();
         ImGui::SetCursorScreenPos(ImVec2(start.x + S(330), start.y + S(4)));
         ImGui::BeginGroup();
-        if (stale)
+        if (app.cfg.buildPending)
+            ui::text("Plays the game as it was", 22, ui::color::wip);
+        else if (stale)
             ui::text("Play rebuilds the game first", 22, ui::color::wip);
         else
             ui::text("Ready to play", 22, ui::color::good);
@@ -1080,7 +1096,9 @@ static void drawReady(App &app, float inner)
     }
     else
     {
+        const bool lost = app.cfg.built && !app.cfg.buildPending; // it was playable: a file is gone since
         heading(app.cfg.buildPending ? "Preparing was stopped"
+                : lost               ? "A game file is missing"
                                      : "Your disc is ready");
         std::string line = std::string("USA disc (SLUS-20565)") +
                            "  \xC2\xB7  " + fileName(app.cfg.disc);
@@ -1088,8 +1106,10 @@ static void drawReady(App &app, float inner)
         gap(4);
         ui::textWrapped(app.cfg.buildPending
                             ? "It continues where it left off."
-                            : "The game is built once, from your disc. It takes a few minutes and about 1 GB of free "
-                                "space, 10 GB when the disc image is on another drive (the game keeps a copy of it).",
+                        : lost
+                            ? "It was moved, deleted or taken by a virus scanner. Prepare the game puts it back; your saves are kept."
+                            : "The game is built once, from your disc. It takes a few minutes and about 3 GB of free "
+                                "space, 11 GB when the disc image is on another drive (the game keeps a copy of it).",
                         19, ui::color::ink, 0.92f);
         const double freeGb = plat::freeBytes(app.p.release) / 1073741824.0;
         if (freeGb > 0 && freeGb < 5)
@@ -1099,7 +1119,7 @@ static void drawReady(App &app, float inner)
             ui::text(buf, 17, ui::color::wip);
         }
         gap(10);
-        if (!exists(app.cfg.disc))
+        if (!app.haveDisc())
         {
             noteBox("The disc image is no longer where it was. Select it again.",
                     app.cfg.disc, ui::color::wip, inner);
@@ -1127,18 +1147,23 @@ static void drawReady(App &app, float inner)
         gap(10);
         ui::text(app.notice.c_str(), 18, app.noticeColor);
     }
-    if (built && !app.cfg.buildPending && app.codeChanged() && !app.building && !app.sourceMismatch())
+    const bool rebuildShown = built && (app.cfg.buildPending || app.codeChanged()) && !app.building && !app.sourceMismatch();
+    if (rebuildShown)
     {
         // A new release unzipped over this one: the game is still the old code until it is built again.
         gap(12);
         std::string what = app.sourceVersion.empty() ? std::string("New code is installed.")
                                                      : std::string("Version ") + app.sourceVersion +
                                                            " is installed.";
+        if (app.cfg.buildPending)
+            what = "Preparing the game was stopped.";
         noteBox(what.c_str(),
-                "The game is built again before it starts (Play or Rebuild now): only what changed. Your saves and settings are kept.",
+                app.cfg.buildPending
+                    ? "It continues where it left off. Until then Play starts the game as it was. Your saves and settings are kept."
+                    : "The game is built again before it starts (Play or Rebuild now): only what changed. Your saves and settings are kept.",
                 ui::color::wip, inner);
         gap(6);
-        if (ui::button("Rebuild now", ImVec2(0, S(48)), ui::Kind::Primary, !app.gameRunning))
+        if (ui::button(app.cfg.buildPending ? "Continue preparing" : "Rebuild now", ImVec2(0, S(48)), ui::Kind::Primary, !app.gameRunning))
             app.startBuild();
         if (!app.whatsNew.empty())
         {
@@ -1150,7 +1175,6 @@ static void drawReady(App &app, float inner)
     std::string newVersion, page;
     // One note at a time (both do not fit the card at the window's smallest size): Rebuild first; the footer and
     // Maintenance still say a newer release is out.
-    const bool rebuildShown = built && !app.cfg.buildPending && app.codeChanged() && !app.building && !app.sourceMismatch();
     std::string newTag;
     if (app.updating())
     {
@@ -1164,7 +1188,7 @@ static void drawReady(App &app, float inner)
         else
             std::snprintf(detail, sizeof(detail), "%s",
                           app.updatePhase == "verify"    ? "Checking the download."
-                          : app.updatePhase == "extract" ? "Unpacking."
+                          : app.updatePhase == "extract" ? "Extracting."
                           : app.updatePhase == "install" ? "Installing."
                                                          : "Finishing.");
         noteBox(what.c_str(), detail, ui::color::wip, inner);

@@ -19,7 +19,7 @@ release tools were ported from SoulCaliburIII_Recomp, and only what the pull req
 - [ ] The Windows build of the game (`norrath.exe`) built and run from the USA disc.
 - [ ] Played by hand from the title screen into a level, with sound listened to.
 - [ ] Movies shown with their sound.
-- [ ] F2 Controls / Video / Cheats, save-state keys and fullscreen switching on the final package.
+- [ ] The game's Options pages (controls, display) and fullscreen switching on the final package.
 - [ ] Existing memory cards read and written.
 
 ## Packages

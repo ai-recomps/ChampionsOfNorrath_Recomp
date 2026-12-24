@@ -124,11 +124,79 @@ class BuildTests(unittest.TestCase):
             build.game = str(game)
             build.exe_path = lambda: str(exe)
             build.find_toolchain = lambda: folder
-            with patch.object(con_build.os, 'remove', side_effect=PermissionError('in use')):
+            build.args = SimpleNamespace(debug_info='yes')
+            with patch.object(con_build.os, 'replace', side_effect=PermissionError('in use')):
                 with self.assertRaises(con_build.BuildError) as caught:
                     build.step_stage()
             self.assertIn('norrath.exe is in use', str(caught.exception))
             self.assertIn('close Champions of Norrath', str(caught.exception))
+            self.assertEqual((game / 'norrath.exe').read_bytes(), b'old')
+
+    def built(self, folder, disc):
+        """A finished build whose steps only write their outputs; ran: the steps that ran."""
+        args = SimpleNamespace(out=folder, game=None, disc=str(disc), kit=None, no_kit=True, debug_info='yes',
+                               toolchain=None, fetch_cache=None, redo=None, stop_after=None)
+        build = con_build.Build(args)
+        build.ran = []
+        build.state.setdefault('boot', 'SLUS_205.65')
+        build.key = lambda step: step
+        for step in con_build.STEPS:
+            def run(step=step):
+                build.ran.append(step)
+                for path in build.outputs(step):
+                    Path(path).parent.mkdir(parents=True, exist_ok=True)
+                    Path(path).write_bytes(step.encode())
+            setattr(build, 'step_' + step, run)
+        return build
+
+    def run_built(self, folder, disc):
+        build = self.built(folder, disc)
+        with redirect_stdout(io.StringIO()) as printed, patch.object(con_build, 'linux_missing', lambda _t: []), \
+                patch.object(con_build, 'clamp_future_mtimes', lambda _p: 0):
+            code = build.main()
+        return build, code, printed.getvalue()
+
+    def test_a_missing_file_runs_its_step_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build, code, _out = self.run_built(folder, 'player.iso')
+            self.assertEqual((code, build.ran), (0, list(con_build.STEPS)))
+            self.assertEqual(self.run_built(folder, 'player.iso')[0].ran, [])
+            for step in ('extract', 'configure', 'compile', 'stage'):
+                for path in build.outputs(step):
+                    os.remove(path)
+                    again = self.run_built(folder, 'player.iso')[0]
+                    self.assertEqual(again.ran, list(con_build.STEPS)[con_build.STEPS.index(step):], path)
+                    self.assertTrue(os.path.isfile(path), path)
+
+    def test_a_full_disk_at_the_last_file_is_an_error_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(con_build.Build, 'write_built_from', side_effect=OSError(28, 'No space left on device')):
+                _build, code, out = self.run_built(folder, 'player.iso')
+            self.assertEqual(code, 1)
+            self.assertIn('ERROR stage', out)
+            self.assertIn('No space left', out)
+
+    def test_the_kept_disc_stands_in_for_a_moved_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build = self.built(folder, Path(folder) / 'moved.iso')
+            with self.assertRaises(con_build.BuildError):
+                build.disc_input()
+            kept = Path(build.game) / 'disc.iso'
+            kept.parent.mkdir()
+            kept.write_bytes(b'disc')
+            self.assertEqual(build.disc_input(), str(kept))
+            (Path(folder) / 'moved.iso').write_bytes(b'back')
+            self.assertEqual(build.disc_input(), str(Path(folder) / 'moved.iso'))
+
+    def test_an_incomplete_disc_is_refused(self):
+        def disc(sectors, volumes):
+            return SimpleNamespace(image=SimpleNamespace(size=sectors * 2048, sector_size=2048), volumes=volumes,
+                                   entries=lambda: [SimpleNamespace(lba=10, size=2049)])
+        con_build.check_complete(disc(12, [0, 1]), 'whole.iso')
+        for bad in (disc(11, [0, 1]), disc(12, [0])):
+            with self.assertRaises(con_build.BuildError) as caught:
+                con_build.check_complete(bad, 'cut.iso')
+            self.assertIn('cut.iso is incomplete', str(caught.exception))
 
     def test_source_cleanup_cannot_escape_the_installation(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -930,7 +998,8 @@ class ReleaseTrimTests(unittest.TestCase):
                     'cmake/bozo.cmake', 'runtime/con_window.cpp', 'bozo/con_headless.cpp', 'recomp/con_stubs.txt',
                     'docs/branding/norrath.ico', 'docs/branding/norrath_icon_128.rgba',
                     'tools/con_overrides_list.py', 'tools/con_irx_images.py', 'scripts/con_build.py',
-                    'scripts/apply_update.py', 'tests/con_seats_tests.cpp', 'BozoEngine/CMakeLists.txt',
+                    'scripts/apply_update.py', 'tests/con_seats_tests.cpp', 'tests/con_saves_tests.cpp',
+                    'BozoEngine/CMakeLists.txt',
                     'BozoEngine/LICENSE', 'BozoEngine/.release', 'BozoEngine/runtime/app/app.cpp',
                     'BozoEngine/runtime/app/reshade/LICENSE.md', 'BozoEngine/recompiler/src/main.cpp',
                     'BozoEngine/tools/externals/main.cpp', 'BozoEngine/tools/native_pack/ps2_disc.py',
@@ -1004,7 +1073,8 @@ class ReleaseTrimTests(unittest.TestCase):
                     'runtime/con_window.cpp', 'bozo/con_headless.cpp', 'recomp/con_stubs.txt',
                     'docs/branding/norrath.ico', 'docs/branding/norrath_icon_128.rgba',
                     'tools/con_overrides_list.py', 'tools/con_irx_images.py', 'scripts/con_build.py',
-                    'scripts/apply_update.py', 'tests/con_seats_tests.cpp', 'BozoEngine/CMakeLists.txt',
+                    'scripts/apply_update.py', 'tests/con_seats_tests.cpp', 'tests/con_saves_tests.cpp',
+                    'BozoEngine/CMakeLists.txt',
                     'BozoEngine/LICENSE', 'BozoEngine/.release', 'BozoEngine/runtime/app/app.cpp',
                     'BozoEngine/recompiler/src/main.cpp', 'BozoEngine/tools/externals/main.cpp',
                     'BozoEngine/tools/native_pack/ps2_disc.py', 'BozoEngine/tools/native_irx/relocate.py',

@@ -120,7 +120,7 @@ bool VideoConfig::save(const std::string &file) const
 {
     // The same text BozoEngine's video::save() writes.
     std::string text =
-        "# The window (the Video tab of the settings window, F2, writes this file; PS2X_WINDOW_SIZE, PS2X_WINDOW_MODE,\n"
+        "# The window (the game's Options menu, Display page, writes this file; PS2X_WINDOW_SIZE, PS2X_WINDOW_MODE,\n"
         "# PS2X_RENDER_SCALE and PS2X_FRAME_RATE override it). size: the window's, or the full-screen video mode's.\n"
         "# mode: windowed, fullscreen (exclusive) or borderless (the monitor's size). render_scale: the 3D drawn at\n"
         "# that many times the window's size each way (0.25 to 4). gs_scale: the PS2Recomp build's GS renderer scale\n"

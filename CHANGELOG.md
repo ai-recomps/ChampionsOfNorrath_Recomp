@@ -22,9 +22,8 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - 2D drawn natively: the game's sprites and font, menus, dialogs, the HUD, untextured boxes and the automap (full
   screen and corner) with its fog of war, markers and icons.
 - Movies decoded by BozoEngine and shown as the window's backdrop (not exercised yet).
-- Save states: F5 saves, F7 loads and F6 picks the slot in the window; `--save-state`, `--load-state` and `--dump-ram`
-  on the runners.
-- Cheats: a Cheats tab in the settings window (F2) and the `CON_*` launch switches (invulnerable, the developers' pause
+- Save states for tests: `--save-state`, `--load-state` and `--dump-ram` on the runners.
+- Cheats: the `CON_*` launch switches (invulnerable, the developers' pause
   menu, infinite mana, gold, experience, level warp).
 - CoN Launcher (`con-launcher` on Linux): checks your disc image, builds the game from it on your PC
   (`scripts/con_build.py`, keeping the image as `game/disc.iso`), starts it, checks for updates and installs them; the
@@ -49,6 +48,21 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
   itself.
 - Movies are not exercised.
+
+## [0.1.0-rc27] - 2026-12-24
+
+Test release.
+
+### Fixed
+- Saving: the old save is kept until the new one is completely written. Before, a crash or a full disk while saving could
+  destroy it. When the disk refuses a save, the game says so, and saving again works once there is room.
+- The launcher keeps Play when preparing an update was stopped or failed: it starts the game as it was.
+- The launcher puts back a missing game file (deleted, or taken by a virus scanner), and no longer needs your disc image
+  once the game has its own copy.
+- A disc image that is cut off, or that holds only the first layer of the disc, is refused with the reason. Before, it was
+  accepted and the game stopped later.
+- The instructions no longer mention an F2 window, a Cheats tab and save-state keys that do not exist: the settings are in
+  the game's own Options menu.
 
 ## [0.1.0-rc26] - 2026-12-24
 

@@ -1,4 +1,4 @@
-// Cheats, switched from the Cheats tab of the settings window (F2) or at launch by CON_INVULNERABLE, CON_DEBUG_MENU,
+// Cheats, switched at launch by CON_INVULNERABLE, CON_DEBUG_MENU,
 // CON_ONE_HIT_KILL, CON_INFINITE_MANA, CON_GOLD, CON_EXPERIENCE and CON_WARP=<level>[@frame]. Never saved: off at each launch.
 //
 // What the game keeps, from its own code:

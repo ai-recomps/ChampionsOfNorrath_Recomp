@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc26](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc26), a pre-release with Windows, Linux and
-source packages. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc27](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc27), a pre-release with Windows, Linux and
+source packages. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -148,7 +148,7 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc26, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc27, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 
@@ -181,7 +181,7 @@ over the internet in the latest round.
 
 ## Save states
 
-In the window, F5 saves, F7 loads and F6 picks the slot (BozoEngine's save states). The runners take
+For tests only: in the window the game saves at its own save pillars. The runners take
 `--save-state file --save-state-at n` and `--load-state file [--load-state-at n]`; a state loads only into the same build.
 `con-headless --dump-ram file@frame` writes the EE RAM at a frame end: a state saved at frame 9500 of the Kelethin route
 and loaded in a new process, or in the middle of a run, gives the same RAM at frame 10500 as the run that never stopped.
@@ -196,8 +196,7 @@ Shading, Surface Relief and Sharpness, next to anti-aliasing, texture detail and
 
 ## Cheats
 
-The window's settings (F2) have a Cheats tab, and both runners read the same switches from the environment at launch.
-They are never saved.
+Both runners read these switches from the environment at launch; there is no menu for them. They are never saved.
 
 | Cheat | Variable | What it does |
 |---|---|---|

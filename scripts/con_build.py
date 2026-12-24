@@ -347,6 +347,20 @@ def runtime_dlls(exe, search_dirs):
 
 # ---- the build ----
 
+def check_complete(disc, src):
+    """Refuses a cut-off image, or one of the first layer only: it boots, and stops at the first missing level."""
+    try:
+        end = max(e.lba + (e.size + 2047) // 2048 for e in disc.entries())
+    except ps2_disc.DiscError as e:
+        raise BuildError('%s is incomplete: %s' % (os.path.basename(src), e))
+    have = disc.image.size // disc.image.sector_size
+    if have < end:
+        raise BuildError('%s is incomplete: it holds %.2f GB, its files need %.2f GB'
+                         % (os.path.basename(src), have * 2048 / 1e9, end * 2048 / 1e9))
+    if len(disc.volumes) < 2:
+        raise BuildError('%s is incomplete: it holds only the first of the two layers of the disc' % os.path.basename(src))
+
+
 class Build:
     def __init__(self, args):
         self.args = args
@@ -464,6 +478,9 @@ class Build:
 
     def disc_input(self):
         src = os.path.abspath(self.args.disc)
+        kept = os.path.join(self.game, 'disc.iso') if hasattr(self, 'game') else ''
+        if not os.path.exists(src) and os.path.isfile(kept):
+            return kept  # the player's image was moved or deleted: the game folder's own copy of it
         if not os.path.exists(src):
             raise BuildError('%s does not exist' % src)
         return src
@@ -515,6 +532,14 @@ class Build:
             return fingerprint(prev('compile'), self.game)
         raise AssertionError(step)
 
+    def outputs(self, step):
+        """The files a finished step must still have: one gone (deleted, or taken by a virus scanner) runs it again."""
+        return {'extract': [self.elf(), os.path.join(self.disc_dir, '.extracted'), os.path.join(self.game, 'disc.iso')],
+                'configure': [os.path.join(self.cmake_build, 'build.ninja')],
+                'compile': [self.exe_path()],
+                'stage': [os.path.join(self.game, os.path.basename(self.exe_path())),
+                          os.path.join(self.game, self.boot())]}.get(step, [])
+
     def step_verify(self):
         release = self.disc_release()
         if hasattr(self, 'state'):
@@ -540,6 +565,7 @@ class Build:
                 boot = (disc.boot_elf() or '').upper()
                 if boot not in boots():
                     raise BuildError(self.wrong_disc(boot, src))
+                check_complete(disc, src)
                 digest = hashlib.sha1(disc.read(boot)).hexdigest()
             finally:
                 disc.close()
@@ -614,8 +640,9 @@ class Build:
         try:
             img = disc.image
             total = img.size // img.sector_size
-            if os.path.exists(dest) and os.path.getsize(dest) == total * 2048:
+            if os.path.exists(dest) and (os.path.samefile(src, dest) or os.path.getsize(dest) == total * 2048):
                 return
+            check_complete(disc, src)
             if os.path.exists(dest):
                 os.remove(dest)
             if img.sector_size == 2048:
@@ -820,18 +847,18 @@ class Build:
         os.makedirs(self.game, exist_ok=True)
         staged = [exe]
         dest = os.path.join(self.game, os.path.basename(exe))
+        tmp = dest + '.part'  # the game in the folder stays playable until the new one is whole
         strip = os.path.join(self.find_toolchain(), 'strip' + EXE)
-        if os.path.exists(dest):
-            try:
-                os.remove(dest)
-            except PermissionError as e:
-                raise BuildError(
-                    '%s is in use: close Champions of Norrath (or any program holding it) and run the build again' % dest) from e
         if self.args.debug_info == 'no' and os.path.isfile(strip):
-            self.run([strip, '--strip-debug', '-o', dest, exe])
-            shutil.copystat(exe, dest)
+            self.run([strip, '--strip-debug', '-o', tmp, exe])
+            shutil.copystat(exe, tmp)
         else:
-            shutil.copy2(exe, dest)
+            shutil.copy2(exe, tmp)
+        try:
+            os.replace(tmp, dest)
+        except PermissionError as e:
+            raise BuildError(
+                '%s is in use: close Champions of Norrath (or any program holding it) and run the build again' % dest) from e
         if os.name == 'nt':
             for dll in runtime_dlls(exe, [os.path.dirname(exe), self.find_toolchain()]):
                 shutil.copy2(dll, os.path.join(self.game, os.path.basename(dll)))
@@ -912,7 +939,8 @@ class Build:
             try:
                 key = self.key(step)
                 st = self.state.get(step, {})
-                if not dirty and i - 1 < redo_from and st.get('done') and st.get('key') == key:
+                if not dirty and i - 1 < redo_from and st.get('done') and st.get('key') == key \
+                        and all(os.path.isfile(p) for p in self.outputs(step)):
                     emit('SKIP', step, '%d/%d' % (i, n))
                     if step == self.args.stop_after:
                         emit('INFO', 'stopped', 'after ' + step)
@@ -943,7 +971,11 @@ class Build:
                     traceback.print_exc(file=log)
                 emit('ERROR', step, '%s: %s (details in %s)' % (type(e).__name__, e, self.log_path()))
                 return 1
-        self.write_built_from()
+        try:
+            self.write_built_from()
+        except OSError as e:
+            emit('ERROR', 'stage', 'cannot write to %s: %s' % (self.game, e.strerror))
+            return 1
         launcher = os.path.join(self.game, PLAY_CMD if os.name == 'nt' else PLAY_SH)
         emit('INFO', 'total', '%.1f s' % (time.time() - total_start))
         emit('RESULT', self.game, launcher)

@@ -17,8 +17,10 @@ set(bozo_engine_tree "${bozo_engine_root}/BozoEngine")
 # and in captures; and the recompiled code's loads and stores have only the RAM case inline (a fifth off its compile time, a
 # quarter off its size); and a draw's depth is clamped, not wrapped: past the far distance (the over-the-shoulder camera sees that
 # far) it came round to the nearest, over everything; and anti-aliasing, texture smoothing and upscaled textures are on
-# until the player says otherwise, and the upscaled copies get a fine grain where the texture has any. The tag in .release makes a tree unpacked without them be unpacked again.
-set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-8")
+# until the player says otherwise, and the upscaled copies get a fine grain where the texture has any; and a save replaces the
+# old one only when the game closes the file, all of it written (it was written over in place, 16 KB at a time), and a write
+# the disk refuses is an error to the game, the old save kept. The tag in .release makes a tree unpacked without them be unpacked again.
+set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-11")
 function(bozo_engine_fix file old new)
     file(READ "${file}" text)
     string(FIND "${text}" "${old}" at)
@@ -277,6 +279,166 @@ if(NOT bozo_engine_have STREQUAL bozo_engine_want)
         "            storeFar<T>(rdram, ctx, rt, addr, v);\n"
         "    }\n")
     bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_mem.h" "${store_old}" "${store_new}")
+    # Saves (tests/con_saves_tests.cpp).
+    string(CONCAT mc_h_old
+        "        void changed(const std::string &path); // written back to the host file\n")
+    string(CONCAT mc_h_new
+        "        // Written back to the host: into <host>.part, which replaces the file once `finished` (the game closed it).\n"
+        "        // False: the host refused it. The entry is again what the host has (or gone), so `path`'s Entry is not valid.\n"
+        "        bool changed(const std::string &path, bool finished);\n")
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/libs/mc.h" "${mc_h_old}" "${mc_h_new}")
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/libs/mc.h"
+        "        std::string host_;\n" "        std::string host_;\n        std::set<std::string> unfinished_;\n")
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/libs/mc.h" "#include <map>\n" "#include <map>\n#include <set>\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp"
+        "#include <windows.h>\n#endif\n" "#include <windows.h>\n#include <fcntl.h>\n#include <io.h>\n#else\n#include <fcntl.h>\n#include <unistd.h>\n#endif\n#include <chrono>\n#include <thread>\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp"
+        "        std::string normalize(const std::string &name)\n"
+        "        constexpr int32_t kFull = -3; // sceMcResFullDevice\n\n        std::string normalize(const std::string &name)\n")
+    string(CONCAT mc_mkdir_old
+        "                    card.changed(name);\n"
+        "                    r = 0;\n")
+    string(CONCAT mc_mkdir_new
+        "                    r = card.changed(name, true) ? 0 : kFull;\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_mkdir_old}" "${mc_mkdir_new}")
+    string(CONCAT mc_open_old
+        "                    card.changed(name);\n"
+        "                }\n"
+        "                if (e && !e->directory)\n"
+        "                {\n"
+        "                    if (mode & 0x400) // TRUNC\n"
+        "                        e->data.clear();\n"
+        "                    const")
+    string(CONCAT mc_open_new
+        "                    if (!card.changed(name, false))\n"
+        "                    {\n"
+        "                        e = nullptr;\n"
+        "                        r = kFull;\n"
+        "                    }\n"
+        "                }\n"
+        "                if (e && !e->directory && (mode & 0x400)) // TRUNC\n"
+        "                {\n"
+        "                    e->data.clear();\n"
+        "                    if (!card.changed(name, false))\n"
+        "                    {\n"
+        "                        e = nullptr;\n"
+        "                        r = kFull;\n"
+        "                    }\n"
+        "                }\n"
+        "                if (e && !e->directory)\n"
+        "                {\n"
+        "                    const")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_open_old}" "${mc_open_new}")
+    string(CONCAT mc_close_old
+        "                l.mc.card(it->second.port).changed(it->second.path);\n"
+        "                l.mc.files.erase(it);\n"
+        "                r = 0;\n")
+    string(CONCAT mc_close_new
+        "                r = l.mc.card(it->second.port).changed(it->second.path, true) ? 0 : kFull;\n"
+        "                l.mc.files.erase(it);\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_close_old}" "${mc_close_new}")
+    string(CONCAT mc_write_old
+        "                    l.mc.card(it->second.port).changed(it->second.path);\n"
+        "                    r = static_cast<int32_t>(size);\n")
+    string(CONCAT mc_write_new
+        "                    r = l.mc.card(it->second.port).changed(it->second.path, false) ? static_cast<int32_t>(size) : kFull;\n"
+        "                    if (r == kFull)\n                        l.mc.files.erase(it); // the game never closes a file whose write failed, and its next open must get 0\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_write_old}" "${mc_write_new}")
+    string(CONCAT mc_changed_old
+        "    void McCard::changed(const std::string &path)\n"
+        "    {\n"
+        "        if (host_.empty())\n"
+        "            return;\n"
+        "        const Entry *e = find(path);\n"
+        "        if (!e)\n"
+        "            return;\n"
+        "        std::error_code ec;\n"
+        "        const fs::path p = fs::path(host_) / path;\n"
+        "        if (e->directory)\n"
+        "            fs::create_directories(p, ec);\n"
+        "        else\n"
+        "        {\n"
+        "            fs::create_directories(p.parent_path(), ec);\n"
+        "            std::ofstream out(p, std::ios::binary | std::ios::trunc);\n"
+        "            out.write(reinterpret_cast<const char *>(e->data.data()), static_cast<std::streamsize>(e->data.size()));\n"
+        "        }\n"
+        "    }\n")
+    string(CONCAT mc_changed_new
+        "    bool McCard::changed(const std::string &path, bool finished)\n"
+        "    {\n"
+        "        if (host_.empty())\n"
+        "            return true;\n"
+        "        Entry *e = find(path);\n"
+        "        if (!e)\n"
+        "            return true;\n"
+        "        std::error_code ec;\n"
+        "        const fs::path p = fs::path(host_) / path;\n"
+        "        if (e->directory)\n"
+        "        {\n"
+        "            fs::create_directories(p, ec);\n"
+        "            if (fs::is_directory(p, ec))\n"
+        "                return true;\n"
+        "            entries_.erase(path);\n"
+        "            return false;\n"
+        "        }\n"
+        "        if (finished && !unfinished_.count(path)) // only read, or its write failed\n"
+        "            return true;\n"
+        "        unfinished_.insert(path);\n"
+        "        const fs::path part = host_ + \".part\"; // beside the card: everything inside it is an entry\n"
+        "        fs::create_directories(p.parent_path(), ec);\n"
+        "        std::ofstream out(part, std::ios::binary | std::ios::trunc);\n"
+        "        out.write(reinterpret_cast<const char *>(e->data.data()), static_cast<std::streamsize>(e->data.size()));\n"
+        "        out.close();\n"
+        "        bool ok = !out.fail();\n"
+        "        if (ok && !finished)\n"
+        "            return true;\n"
+        "        unfinished_.erase(path);\n"
+        "        if (ok)\n"
+        "            ok = onDisk(part);\n"
+        "        if (ok)\n"
+        "        {\n"
+        "            fs::rename(part, p, ec);\n"
+        "            for (int i = 0; ec && i < 10; ++i) // a virus scanner can hold the new file for a moment\n"
+        "            {\n"
+        "                std::this_thread::sleep_for(std::chrono::milliseconds(50));\n"
+        "                fs::rename(part, p, ec);\n"
+        "            }\n"
+        "            ok = !ec;\n"
+        "        }\n"
+        "        if (ok)\n"
+        "            return true;\n"
+        "        std::fprintf(stderr, \"[mc] %s could not be written, the old one is kept\\n\", p.string().c_str());\n"
+        "        fs::remove(part, ec);\n"
+        "        std::ifstream in(p, std::ios::binary);\n"
+        "        if (in)\n"
+        "            e->data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());\n"
+        "        else\n"
+        "            entries_.erase(path);\n"
+        "        return false;\n"
+        "    }\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_changed_old}" "${mc_changed_new}")
+    string(CONCAT mc_sync_old
+        "        std::string resolve(McState &state,int port,const std::string &path) {\n")
+    string(CONCAT mc_sync_new
+        "        // The file's bytes on the disk itself: a power cut after the rename must not leave an empty save.\n"
+        "        bool onDisk(const fs::path &p)\n"
+        "        {\n"
+        "#ifdef _WIN32\n"
+        "            const int f = _wopen(p.c_str(), _O_RDWR | _O_BINARY);\n"
+        "            const bool ok = f >= 0 && _commit(f) == 0;\n"
+        "            if (f >= 0)\n"
+        "                _close(f);\n"
+        "#else\n"
+        "            const int f = ::open(p.c_str(), O_RDWR);\n"
+        "            const bool ok = f >= 0 && fsync(f) == 0;\n"
+        "            if (f >= 0)\n"
+        "                ::close(f);\n"
+        "#endif\n"
+        "            return ok;\n"
+        "        }\n"
+        "\n"
+        "        std::string resolve(McState &state,int port,const std::string &path) {\n")
+    bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_sync_old}" "${mc_sync_new}")
     file(WRITE "${bozo_engine_unpack}/${bozo_engine_name}/.release" "${bozo_engine_want}\n")
     file(RENAME "${bozo_engine_unpack}/${bozo_engine_name}" "${bozo_engine_tree}")
     file(REMOVE_RECURSE "${bozo_engine_unpack}")
