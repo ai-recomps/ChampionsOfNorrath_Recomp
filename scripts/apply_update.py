@@ -171,16 +171,23 @@ def remove_tree(path):
         shutil.rmtree(path, onerror=onerror)
 
 
-def replace(src, dst, old_files, wait=15):
+def replace(src, dst, old_files, wait=15, aside_ok=True):
     """Moves src over dst; a dst in use is renamed aside first (<dst>.con-old, or .con-old2... if that one is too).
     An antivirus scan can hold the new file for a moment: tried again for <wait> seconds, then dst is put back, so a
-    failed update never leaves the folder without its launcher."""
+    failed update never leaves the folder without its launcher. Without <aside_ok> dst is never renamed, only tried again."""
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    try:
-        os.replace(src, dst)
-        return
-    except PermissionError:
-        pass
+    end = time.monotonic() + (0 if aside_ok else wait)
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as e:
+            if time.monotonic() < end:
+                time.sleep(0.25)
+            elif aside_ok:
+                break
+            else:
+                raise UpdateError('%s could not be replaced, the old one was kept: %s' % (os.path.basename(dst), e))
     for n in range(1, 100):
         aside = dst + ('.con-old' if n == 1 else '.con-old%d' % n)
         try:
@@ -270,8 +277,11 @@ def main():
         wait_until_closed(args.restart[0])
     say('step install')
     old_files = []
+    # The version stamp last: an update that stops half way still has the old version, and is offered again.
+    files.sort(key=lambda f: f[3] == 'source/release.ini')
     for n, (_name, _size, _mode, rel) in enumerate(files):
-        replace(os.path.join(staging, *rel.split('/')), os.path.join(install, *rel.split('/')), old_files)
+        replace(os.path.join(staging, *rel.split('/')), os.path.join(install, *rel.split('/')), old_files,
+                aside_ok=not (in_window and rel == LAUNCHERS['zip']))
         if n % 200 == 0:
             say('progress', n, len(files))
     say('progress', len(files), len(files))

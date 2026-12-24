@@ -72,7 +72,7 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-REPO = 'TheBozos/ChampionsOfNorrath_Recomp'
+REPO = 'ai-recomps/ChampionsOfNorrath_Recomp'
 ENGINE_REPO = 'TheBozos/BozoEngine'
 ENGINE_DIR = 'BozoEngine'  # the release cmake/bozo_engine.json pins
 NAME = 'ChampionsOfNorrath_Recomp'
@@ -598,7 +598,8 @@ class Release:
              '-DFETCHCONTENT_SOURCE_DIR_SDL3=' + os.path.join(deps, 'sdl3-src'),
              '-DFETCHCONTENT_SOURCE_DIR_IMGUI=' + os.path.join(deps, 'imgui-src'),
              '-DLAUNCHER_FONT_DIR=' + self.font_dir(),
-             '-DLAUNCHER_VERSION=' + self.version, '-DLAUNCHER_COMMIT=' + self.commit],
+             # The exe reads the version from source/release.ini: the same file in every release until its code changes.
+             '-DLAUNCHER_VERSION=installed'],
             env=env, logfile=logf)
         run([cmake, '--build', build, '-j', str(self.args.jobs)], env=env, logfile=logf)
         exe = os.path.join(build, 'CoN Launcher.exe')
@@ -660,10 +661,10 @@ class Release:
             '%s: where the source of everything in this download is' % self.name,
             '',
             'ChampionsOfNorrath_Recomp (source\\, this release\'s code; MIT, LICENSES\\ChampionsOfNorrath_Recomp)',
-            '  https://github.com/%s/tree/%s' % (REPO, self.commit),
+            '  https://github.com/%s/tree/v%s' % (REPO, self.version),
             'BozoEngine, the recompiler and runtime the game is built on (source\\BozoEngine; MIT, LICENSES\\BozoEngine)',
             '  https://github.com/%s/releases/tag/v%s' % (ENGINE_REPO, self.engine_version),
-            '  The game\'s source is in source\\; the tests, docs, tools and the launcher\'s source are at the commit above.',
+            '  The game\'s source is in source\\; the tests, docs, tools and the launcher\'s source are at that address.',
             '',
             'The build kit (kit\\) redistributes these programs and libraries unmodified. Where their source is:',
             '',
@@ -700,7 +701,7 @@ class Release:
             lines.append('          %s  SHA-256 %s' % (info['url'], info['sha256']))
         lines += [
             '',
-            'Written offer: for at least three years from the date of this release, the authors (The Bozos,',
+            'Written offer: for at least three years from the date of this release, the publishers (not The Bozos;',
             'https://github.com/%s/issues) will provide anyone with a copy of the corresponding source' % REPO,
             'of the LGPL binary in this download (FFmpeg), on a medium customarily used for software interchange, for',
             'no more than the cost of providing it. The sources zip attached to the release is that source.',
@@ -863,8 +864,9 @@ class Release:
              % self.name) +
             ' For three years from this release we also provide it on request (GitHub issues).',
             '',
-            'Champions of Norrath © Sony Online Entertainment, developed by Snowblind Studios. An unofficial fan project '
-            'by The Bozos (boubou666 & Arzaroth), not affiliated with or endorsed by them.', '']
+            'Champions of Norrath © Sony Online Entertainment, developed by Snowblind Studios. An unofficial fan project, '
+            'not affiliated with or endorsed by them. Based on The Bozos\' port (boubou666 & Arzaroth), but a separate version: '
+            'not made or supported by them.', '']
         write_text(os.path.join(self.out, 'RELEASE_NOTES.md'), '\n'.join(lines))
         log('  RELEASE_NOTES.md (the changelog section for %s, the hashes, the source offer)' % self.version)
 
@@ -1298,7 +1300,7 @@ Champions of Norrath is (c) Sony Online Entertainment. Nothing of the game is in
 """
 
 PLAYER_README = """Champions of Norrath - PC port ({name})
-by The Bozos (boubou666 & Arzaroth)
+Based on The Bozos' port (boubou666 & Arzaroth), but a separate version: not made or supported by them.
 
 [English]
 
@@ -1412,7 +1414,7 @@ Champions of Norrath is (c) Sony Online Entertainment. Nothing of the game is in
 """
 
 LINUX_README = """Champions of Norrath - PC port ({name}, Linux)
-by The Bozos (boubou666 & Arzaroth)
+Based on The Bozos' port (boubou666 & Arzaroth), but a separate version: not made or supported by them.
 
 What this is
   A native PC version of Champions of Norrath (PS2), built on your own PC from YOUR OWN disc.

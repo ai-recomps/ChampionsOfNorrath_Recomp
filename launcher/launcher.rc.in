@@ -22,8 +22,9 @@ BEGIN
             VALUE "ProductName", "Champions of Norrath PC port (ChampionsOfNorrath_Recomp)"
             VALUE "InternalName", "CoN Launcher"
             VALUE "OriginalFilename", "CoN Launcher.exe"
-            VALUE "FileVersion", "@LAUNCHER_VERSION@"
-            VALUE "ProductVersion", "@LAUNCHER_VERSION@ (@LAUNCHER_COMMIT@)"
+            VALUE "CompanyName", "ChampionsOfNorrath_Recomp contributors"
+            VALUE "FileVersion", "@LAUNCHER_FILE_TEXT@"
+            VALUE "ProductVersion", "@LAUNCHER_FILE_TEXT@"
         END
     END
     BLOCK "VarFileInfo"

@@ -12,6 +12,10 @@
 #include <shlobj.h>
 #include <winhttp.h>
 
+#ifndef PROC_THREAD_ATTRIBUTE_JOB_LIST // Windows 10's winbase.h; mingw-w64 lacks it
+#define PROC_THREAD_ATTRIBUTE_JOB_LIST 0x0002000D
+#endif
+
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -332,8 +336,10 @@ namespace plat
         for (const std::string &a : args)
             cmd += L" " + quoteArg(widen(a));
 
-        STARTUPINFOW si{};
+        STARTUPINFOEXW six{};
+        STARTUPINFOW &si = six.StartupInfo;
         si.cb = sizeof(si);
+        std::vector<char> attributes;
         HANDLE writePipe = nullptr, nul = nullptr;
         DWORD flags = CREATE_UNICODE_ENVIRONMENT;
         if (captureOutput)
@@ -351,11 +357,27 @@ namespace plat
             si.hStdOutput = writePipe;
             si.hStdError = writePipe;
             // A hidden console for the build's console programs (Python, CMake, Ninja, GCC): none flashes.
-            flags |= CREATE_NO_WINDOW | CREATE_SUSPENDED;
+            flags |= CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
             impl->job = CreateJobObjectW(nullptr, nullptr);
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             SetInformationJobObject(impl->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
+            // In the job from its first instruction, without starting it suspended (how malware swaps a program's code).
+            SIZE_T size = 0;
+            InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+            attributes.resize(size);
+            six.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
+            si.cb = sizeof(six);
+            if (!InitializeProcThreadAttributeList(six.lpAttributeList, 1, 0, &size) ||
+                !UpdateProcThreadAttribute(six.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &impl->job, sizeof(impl->job),
+                                           nullptr, nullptr))
+            {
+                error = lastError();
+                CloseHandle(writePipe);
+                if (nul)
+                    CloseHandle(nul);
+                return false;
+            }
         }
         PROCESS_INFORMATION pi{};
         const std::wstring wcwd = widen(cwd);
@@ -363,6 +385,8 @@ namespace plat
                                        nullptr, wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
         if (!ok)
             error = lastError();
+        if (six.lpAttributeList)
+            DeleteProcThreadAttributeList(six.lpAttributeList);
         if (writePipe)
             CloseHandle(writePipe);
         if (nul)
@@ -373,8 +397,6 @@ namespace plat
         impl->pid = pi.dwProcessId;
         if (captureOutput)
         {
-            AssignProcessToJobObject(impl->job, pi.hProcess);
-            ResumeThread(pi.hThread);
             impl->readerDone = false;
             impl->reader = CreateThread(
                 nullptr, 0, [](LPVOID self) -> DWORD

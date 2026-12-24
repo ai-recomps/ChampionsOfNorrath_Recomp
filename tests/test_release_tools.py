@@ -625,6 +625,16 @@ class ReleaseTests(unittest.TestCase):
         named = [str(f) for f in files if re.search(rb'\w\.(duckdns|ddns|no-ip|dynu)\.\w', f.read_bytes())]
         self.assertEqual(named, [])
 
+    def test_update_never_renames_the_launcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            new, exe = Path(folder) / 'new', Path(folder) / 'CoN Launcher.exe'
+            new.write_bytes(b'new')
+            exe.write_bytes(b'old')
+            with patch.object(apply_update.os, 'replace', side_effect=PermissionError('busy')):
+                with self.assertRaises(apply_update.UpdateError):
+                    apply_update.replace(str(new), str(exe), [], wait=0, aside_ok=False)
+            self.assertEqual((exe.read_bytes(), len(os.listdir(folder))), (b'old', 2))
+
     def test_update_waits_for_the_launcher_to_close(self):
         with tempfile.TemporaryDirectory() as folder:
             exe = Path(folder) / 'CoN Launcher.exe'

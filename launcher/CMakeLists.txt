@@ -133,6 +133,11 @@ set(LAUNCHER_VERSION_NUMBERS 0 0 0)
 if(LAUNCHER_VERSION MATCHES "^v?([0-9]+)[.]([0-9]+)[.]([0-9]+)")
     set(LAUNCHER_VERSION_NUMBERS ${CMAKE_MATCH_1} ${CMAKE_MATCH_2} ${CMAKE_MATCH_3})
 endif()
+set(LAUNCHER_FILE_TEXT "${LAUNCHER_VERSION}")
+if(LAUNCHER_VERSION STREQUAL "installed") # src/main.cpp reads the release's; the exe has a number of its own
+    set(LAUNCHER_VERSION_NUMBERS 1 0 0)
+    set(LAUNCHER_FILE_TEXT "1.0.0")
+endif()
 list(JOIN LAUNCHER_VERSION_NUMBERS "," LAUNCHER_FILEVERSION)
 
 set(LAUNCHER_EXO2 "${_font_dir}/exo2.ttf")
@@ -156,7 +161,8 @@ if(WIN32)
     target_link_libraries(con_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # No DLL besides Windows' own: libc++, libunwind (llvm-mingw) or libstdc++, libgcc, winpthread linked in; no debug information.
-        target_link_options(con_launcher PRIVATE -static -s)
+        # No link time in it: the same code gives the same file.
+        target_link_options(con_launcher PRIVATE -static -s -Wl,--no-insert-timestamp)
     endif()
 else()
     # The font and its licence assembled into the executable (.incbin), read back by plat::resource.

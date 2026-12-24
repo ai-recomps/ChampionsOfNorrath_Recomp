@@ -42,8 +42,9 @@
 namespace fs = std::filesystem;
 using ui::S;
 
-// The team's wordmark and the credits under it.
 // The release's version and source commit (CMake's LAUNCHER_VERSION / LAUNCHER_COMMIT, from scripts/make_release.py).
+// "installed" (the Windows release): read from source\release.ini at start, so the exe is the same file in every release
+// until the launcher's own code changes, and an update leaves it alone.
 #ifndef CON_VERSION
 #define CON_VERSION "dev"
 #endif
@@ -1948,6 +1949,16 @@ int main(int argc, char **argv)
     }
     if (release.empty())
         release = plat::exeDirectory();
+    static std::string installedVersion, installedCommit;
+    if (std::strcmp(kVersion, "installed") == 0)
+    {
+        const std::string ini = plat::str(plat::path(release) / L"source" / L"release.ini");
+        installedVersion = iniValue(ini, "version");
+        installedCommit = iniValue(ini, "commit");
+        if (!installedVersion.empty())
+            kVersion = installedVersion.c_str();
+        kCommit = installedCommit.c_str();
+    }
     if (versionOnly || !selfCheckFile.empty())
         return selfCheck(release, selfCheckFile, reportPath);
 

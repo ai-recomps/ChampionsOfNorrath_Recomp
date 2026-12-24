@@ -50,6 +50,16 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc26] - 2026-12-24
+
+Test release.
+
+### Changed
+- On Windows an update leaves the launcher program alone unless the launcher itself changed: the program is now the same
+  file in every release and reads its version from the folder. It is never renamed while it runs.
+- The launcher starts its build programs the ordinary way, not paused first, and says that it needs no administrator rights.
+- The texts say that this is a separate version of The Bozos' port, with a banner of its own. Their credits stay.
+
 ## [0.1.0-rc25] - 2026-12-24
 
 ### Changed

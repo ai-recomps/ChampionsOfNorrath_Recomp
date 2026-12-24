@@ -2,7 +2,7 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Champions of Norrath",
-  "repo": "TheBozos/ChampionsOfNorrath_Recomp",
+  "repo": "ai-recomps/ChampionsOfNorrath_Recomp",
   "inputs": [
     {
       "id": "game",

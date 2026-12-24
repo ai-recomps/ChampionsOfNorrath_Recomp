@@ -1,9 +1,11 @@
 """The port's icon: norrath_helm.png (a horned helm, local SDXL, background cut with rembg) on a midnight-indigo plate
 with a gold rim. Writes norrath_icon_1024.png, norrath_icon_256.png, norrath.ico (Windows: launcher and game) and
 norrath_icon_128.rgba (raw RGBA, 128 x 128: the Linux windows' icon, embedded by the launcher and the game).
-Needs Pillow only: python3 docs/branding/make_icon.py"""
+Needs Pillow only: python3 docs/branding/make_icon.py
+With a font, the README's norrath_banner.png instead: make_icon.py build/launcher/fonts/Cinzel[wght].ttf"""
 import os
-from PIL import Image, ImageDraw, ImageFilter
+import sys
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 S = 1024
@@ -34,7 +36,21 @@ def icon():
     return out
 
 
-if __name__ == '__main__':
+def banner(font):
+    out = Image.composite(Image.new('RGB', (2000, 600), (10, 10, 30)), Image.new('RGB', (2000, 600), (44, 38, 104)),
+                          Image.radial_gradient('L').resize((2000, 600))).convert('RGBA')
+    helm = Image.open(os.path.join(OUT, 'norrath_helm.png')).convert('RGBA')
+    helm.thumbnail((460, 460), Image.LANCZOS)
+    out.alpha_composite(helm, (330 - helm.width // 2, 300 - helm.height // 2))
+    d = ImageDraw.Draw(out)
+    for text, size, y, colour in (('Champions of Norrath', 112, 265, (232, 196, 110)), ('Native PC port', 54, 385, (190, 188, 214))):
+        d.text((1270, y), text, font=ImageFont.truetype(font, size), fill=colour, anchor='mm')
+    return out.convert('RGB')
+
+
+if __name__ == '__main__' and len(sys.argv) > 1:
+    banner(sys.argv[1]).save(os.path.join(OUT, 'norrath_banner.png'), optimize=True)
+elif __name__ == '__main__':
     big = icon()
     big.save(os.path.join(OUT, 'norrath_icon_1024.png'), optimize=True)
     big.resize((256, 256), Image.LANCZOS).save(os.path.join(OUT, 'norrath_icon_256.png'), optimize=True)
