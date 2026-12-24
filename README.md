@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc29](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc29), a pre-release with Windows, Linux and
-source packages. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc30](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc30), a pre-release with Windows, Linux and
+source packages. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -50,7 +50,7 @@ rc24 when "Get test releases" is ticked; rc13 and older still use the old orderi
 With scripted controller input, cheats and checkpoint resumes, the [Act I route](#gameplay-checks) reached Gnomehub in
 Act II. Separate tests loaded all 63 warp destinations with a live player and 3D draws, exercised one quest sequence in
 each later act and checked independent movement with two to four virtual controllers in Kelethin. Online play
-starts from the title screen's Multiplayer; it is early and has not been checked over the internet in the latest round. A full campaign run, play by
+starts from Multiplayer > Online Multiplayer on the title screen; it is early and has not been checked over the internet in the latest round. A full campaign run, play by
 hand and listening checks remain open.
 
 Everything runs native, with no emulated GS, VU or IOP hardware and nothing read from GS, GIF or VIF packets.
@@ -70,8 +70,8 @@ Everything runs native, with no emulated GS, VU or IOP hardware and nothing read
 | Movies | 🔧 decoded natively by BozoEngine and shown as the window's backdrop; the game's only movie is an online-mode promo. Not exercised yet. |
 | Window | 🔧 runs on a desktop GPU (OpenGL) at 60 game frames a second through character creation, cutscenes and Kelethin; not played by hand yet |
 | Local co-op (multitap) | 🔧 2 to 4 players create their characters side by side, and each pad moves only its own character; checked with scripted pads, not by hand |
-| Online play | 🔧 early: the game's own lockstep netcode over native UDP, through `tools/relay/relay.py` (Host/Join with a room code) or a LAN. Started with Multiplayer on the title screen; not checked over the internet in the latest round |
-| Widescreen | 🔧 Always on: the world at 16:9, the player HUD at the screen edges. There is no 4:3 mode. Verified in Kelethin in an OpenGL window and across save-state loads. |
+| Online play | 🔧 early: the game's own lockstep netcode over native UDP, through `tools/relay/relay.py` (Host/Join with a room code) or a LAN. Started with Multiplayer > Online Multiplayer on the title screen; not checked over the internet in the latest round |
+| Widescreen | 🔧 16:9, or 16:10, 21:9 or 32:9 (Options > Display > Aspect Ratio), the player HUD at the screen edges. There is no 4:3 mode. Verified in Kelethin in an OpenGL window and across save-state loads. |
 | Over-the-shoulder camera | 🔧 Options > Gameplay > Camera (single player; the classic camera is the default). The right stick looks around, a crosshair shows where bows and aimed spells go. |
 | Windows build | 🔧 The Windows release (the build kit, the launcher, the zip) is made on Linux with llvm-mingw (Clang, UCRT), CI included; the Python tests also run on Windows. Under Wine, `con-headless.exe` reaches Kelethin with the same memory image as the Linux build and `norrath.exe` plays from start-up into Kelethin at 60 game frames a second. The first real-Windows report (launcher/source rc9, game built from 805c974) black-screened; rc12 includes the BozoEngine 0.7.64 64-bit clang stop fix, not yet confirmed on Windows. |
 
@@ -148,13 +148,14 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc29, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc30, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 
 ## Online play
 
-The game starts at the title screen and stays offline until you pick **Multiplayer** there. That opens the Online page
+The game starts at the title screen and stays offline until you pick **Multiplayer**, then **Online Multiplayer** there
+(**Local Co-op** is for players on one PC). That opens the Online page
 with the mode, room code, relay and status. **Start Game** (or **Join Game**) connects, then runs the game's own lockstep
 netcode over native UDP. The modes are:
 
@@ -163,9 +164,10 @@ netcode over native UDP. The modes are:
 - **Join**: enter the host's relay address and room code. The host has to press Start Game first.
 - **LAN**: direct UDP to the machines set in `net.ini` (`me`, `peers`, `port`); no relay and no room code.
 
-The waiting screen lists the players found so far; Cross (A) starts the game for everyone. It is the developers' own
-network start: Kelethin with default characters, no character creation. If connecting fails the page says why. Exit
-Multiplayer in the pause menu goes back to the title screen.
+Everyone then makes a character on the game's own selection screens. The waiting screen after it lists the characters made so far
+and the room code; once everyone in the room has one, the host starts the game with Cross (A), in Kelethin. Everyone needs the same
+version of the port, and the same `mods.ini` if they use one. If connecting fails the page says why. Back on the first selection
+screen, and Exit Multiplayer in the pause menu, go back to the title screen.
 
 The relay is `tools/relay/relay.py`, a Python 3 standard-library room server on one UDP port:
 
@@ -199,7 +201,7 @@ Shading, Surface Relief and Sharpness, next to anti-aliasing, texture detail and
 CoN Editor (`con-editor` on Linux), next to the launcher, adds your own items, abilities and classes, and sets how often Legendary loot drops. It
 edits `mods.ini`, next to the saves: [docs/MODS.md](docs/MODS.md). Loot on the
 ground stands in a beam of light in the colour of its rarity (Options > Gameplay > Loot Beams), and a box shows
-its stats when you are near.
+its rarity, its stats and how it compares with what you wear when you are near.
 
 ## Cheats
 

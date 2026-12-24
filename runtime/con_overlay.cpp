@@ -4,6 +4,7 @@
 #include "con_buttons.h"
 #include "con_characters.h"
 #include "con_functions.h"
+#include "con_loot.h"
 #include "con_lights.h"
 #include "con_textures.h"
 #include "con_widescreen.h"
@@ -33,6 +34,8 @@ namespace con::overlay
         constexpr uint32_t kRectangleDraw = 0x0016ec08u;
         constexpr uint32_t kRunHud = 0x001c2480u;
         constexpr uint32_t kItemGlow = 0x001bc488u;
+        constexpr uint32_t kFontPrintCentered = 0x00174548u, kSavesTitleReturn = 0x0025517cu, kSavesTitleY = 0x5au;
+        constexpr uint32_t kPickUpReturn = 0x001a256cu, kPlayerNumber = 0x3c0u; // playerItemScan's "Pick up ..."; of the Player in s3
         // Items' models by mesh id: {model name, texture name, ...}, 16 bytes each, all from the one lump.
         constexpr uint32_t kItemMeshes = 0x0031f540u, kItemMeshCount = 105u;
         constexpr const char *kItemLump = "equipmnt.lmp";
@@ -404,6 +407,20 @@ namespace con::overlay
                      float(x), top, next, colour);
         }
 
+        // The save list's title lies on the top border of the list's box, which is drawn over it; and an item's name has the
+        // colour of its rarity where the game offers it, as in its box.
+        void fontPrintCentered(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (getRegU32(ctx, 31) == kSavesTitleReturn)
+                setRegU32(ctx, 5, kSavesTitleY);
+            if (getRegU32(ctx, 31) == kPickUpReturn)
+                if (const uint32_t colour = con::loot::offered(guest<uint32_t>(rdram, getRegU32(ctx, 19) + kPlayerNumber))) {
+                    const uint32_t at = (getRegU32(ctx, 28) + uint32_t(kFontColour)) & 0x1ffffffu;
+                    std::memcpy(rdram + at, &colour, 3); // its brightness, the high byte, stays
+                }
+            fontPrintCenteredu__FiiPUsi_0x174548(rdram, ctx, rt);
+        }
+
         void fontPrint(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             const HudEdge edge{g_fontPending};
@@ -474,7 +491,7 @@ namespace con::overlay
     {
         auto &renderer = bozo::render::Renderer::instance();
         // A 2D-only frame whose pictures span the screen (logos, loading pictures, drawn whole or in strips) is
-        // stretched to the widescreen picture: nothing wider exists on the disc, and 4:3 on black reads as broken.
+        // stretched to 16:9 (bars beside it on a wider picture): nothing wider exists on the disc, and 4:3 on black reads as broken.
         float left = 640.0f, right = 0.0f;
         for (const Pending &pending : g_pending)
             if (pending.texture)
@@ -512,7 +529,7 @@ namespace con::overlay
         g_pending.clear();
         fade(rdram, ctx, picture);
         bozo::render::Screen screen;
-        const float extent = stretch ? 1.0f : con::widescreen::extent();
+        const float wide = con::widescreen::extent(), extent = stretch ? std::max(1.0f, wide * 0.75f) : wide;
         screen.originX = kOriginX - 320.0f * (extent - 1.0f);
         screen.originY = kOriginY;
         screen.width = 640.0f * extent;
@@ -692,9 +709,20 @@ namespace con::overlay
         // The item under the inventory's cursor, and the frame it came under it and was last drawn there.
         uint32_t g_hovered = 0, g_hoverStart = 0, g_hoverLast = 0;
 
+        // Gloves hang an arm's span apart, boots a stride: to a hand's width of each other.
+        void bringTogether(con::characters::Still &pair)
+        {
+            float inner = 1e9f, outer = 0.0f;
+            for (const auto &c : pair.corners)
+                inner = std::min(inner, std::fabs(c.x)), outer = std::max(outer, std::fabs(c.x));
+            const float shift = inner - (outer - inner) * 0.15f;
+            for (auto &c : pair.corners)
+                c.x -= std::copysign(shift, c.x);
+        }
+
         // The model turning about the screen's vertical, fitted to the picture's rectangle at every angle; back to front, as
         // the 2D list has no depth.
-        std::vector<bozo::render::Vertex> turned(const con::characters::Still &model, float x, float y, float width, float height, float angle)
+        std::vector<bozo::render::Vertex> turned(const con::characters::Still &model, float x, float y, float width, float height, float angle, bool upsideDown)
         {
             std::array<float, 3> low{1e9f, 1e9f, 1e9f}, high{-1e9f, -1e9f, -1e9f};
             for (const auto &c : model.corners) {
@@ -706,8 +734,10 @@ namespace con::overlay
             std::array<size_t, 3> axis{0, 1, 2};
             std::sort(axis.begin(), axis.end(), [&](size_t a, size_t b) { return high[a] - low[a] > high[b] - low[b]; });
             const size_t up = height >= width ? axis[0] : axis[1], across = height >= width ? axis[1] : axis[0], deep = axis[2];
-            const float sign = (across + 1) % 3 == up ? 1.0f : -1.0f;
-            const auto framed = [&](const std::array<float, 3> &v) { return std::array<float, 3>{v[across], v[up], v[deep] * sign}; };
+            const float sign = (across + 1) % 3 == up ? 1.0f : -1.0f, over = upsideDown ? -1.0f : 1.0f;
+            const auto framed = [&](const std::array<float, 3> &v) {
+                return model.worn ? std::array<float, 3>{v[0], v[2], -v[1]} : std::array<float, 3>{v[across] * over, v[up] * over, v[deep] * sign};
+            };
             const auto middle = framed({(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2});
             float reach = 1e-3f, tall = 1e-3f;
             for (const auto &c : model.corners) {
@@ -776,10 +806,17 @@ namespace con::overlay
             const uint32_t item = guest<uint32_t>(rdram, getRegU32(ctx, 29) + 0x50u), record = item ? guest<uint32_t>(rdram, item) : 0;
             const auto picture = lookUp(rdram, ctx, getRegU32(ctx, 4));
             con::characters::Still model;
-            const bool drawn = record && picture && !g_pending.empty() && g_pending.back().texture == picture;
-            if (drawn && guest<uint32_t>(rdram, record + 0x30)) {
+            bool upsideDown = false;
+            bool drawn = record && picture && !g_pending.empty() && g_pending.back().texture == picture;
+            if (drawn) {
                 const uint32_t player = guest<uint32_t>(rdram, getRegU32(ctx, 29) + 0x54u);
-                model = con::characters::equipment(partName(rdram, ctx, rt, guest<uint32_t>(rdram, kPlayerClass + player * 0x5db0u), item));
+                const std::string name = partName(rdram, ctx, rt, guest<uint32_t>(rdram, kPlayerClass + player * 0x5db0u), item);
+                drawn = !name.starts_with("choker"); // their models are see-through but for the stones
+                if (drawn)
+                    model = con::characters::equipment(name);
+                upsideDown = name == "potionexplode" || name == "potionfire" || name == "potiongas"; // held by the neck, to be thrown
+                if (model.worn && (name.find("glove") != std::string::npos || name.find("boots") != std::string::npos))
+                    bringTogether(model);
             }
             if (drawn && model.corners.empty()) {
                 // getProxyMeshId
@@ -813,7 +850,7 @@ namespace con::overlay
             Clip clip;
             clip.y0 = 102.0f;
             queue(layer, model.texture, turned(model, float(int32_t(getRegU32(ctx, 5))), float(int32_t(getRegU32(ctx, 6))),
-                                               float(picture->width), float(picture->height), angle), clip);
+                                               float(picture->width), float(picture->height), angle, upsideDown), clip);
             ctx->pc = getRegU32(ctx, 31);
         }
     }
@@ -824,6 +861,7 @@ namespace con::overlay
         runtime.registerFunction(kTextureDrawColor, &textureDrawColor);
         runtime.registerFunction(kRunHud, &runHud);
         runtime.registerFunction(kFontPrint, &fontPrint);
+        runtime.registerFunction(kFontPrintCentered, &fontPrintCentered);
         runtime.registerFunction(kFontScissor, &fontScissor);
         runtime.registerFunction(kFontEnd, &fontEnd);
         runtime.registerFunction(kTextureDrawSuperColor, &textureDrawSuperColor);

@@ -24,12 +24,14 @@ namespace con::net
     std::string newRoomCode();
 
     // Going online from the title screen: start(), link() each frame until it is not Connecting (never waits), then
-    // enter() just before the front end's "Start Net Game" item is pressed. stop() gives it up.
+    // enter() just before the front end's "Start Net Game" item is pressed: character selection, then the game online.
+    // stop() gives it up.
     enum class Link { Connecting, Ready, Failed };
     void start(const Settings &settings);
     Link link();
     void stop();
-    void enter(uint8_t *rdram, uint32_t gp);
+    void enter();
+    void frame(); // once a frame
 
     // The Online page's status line for `settings`: this session's link when it runs them, else a look at the relay.
     std::string status(const Settings &settings);

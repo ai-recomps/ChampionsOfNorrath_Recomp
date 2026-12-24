@@ -704,7 +704,9 @@ namespace con::characters
                         return {};
                     std::memcpy(memory.data() + at, &mesh, 4);
                 }
-                return still(memory.data(), vif, tex);
+                Still out = still(memory.data(), vif, tex);
+                out.worn = parts == &worn;
+                return out;
             }
             return {};
         }
@@ -729,9 +731,13 @@ namespace con::characters
                 if (const uint64_t cover = con::camera::closeCover(d.matrix, d.vertices))
                     covered[d.matrix] |= cover;
         std::erase_if(covered, [](const auto &c) { return con::camera::solidity(c.second) == 1.0f; });
-        for (const Draw &d : g_draws)
-            if (d.background == background && !d.effect && (background || !covered.contains(d.matrix)))
-                renderer.draw(d.material, d.matrix.data(), d.vertices.data(), uint32_t(d.vertices.size()), d.texture);
+        // A level's mist and sky first: shells around the camera without a depth. Kelethin lists its gate before them, and they
+        // were painted over it.
+        const auto shell = [](const Draw &d) { return d.background && !d.shine && !d.material.depthWrite; };
+        for (const bool shells : {true, false})
+            for (const Draw &d : g_draws)
+                if (d.background == background && !d.effect && shell(d) == shells && (background || !covered.contains(d.matrix)))
+                    renderer.draw(d.material, d.matrix.data(), d.vertices.data(), uint32_t(d.vertices.size()), d.texture);
         // Its depth first, so that only its front shows. Without its shine and halo.
         for (const bool colour : {false, true})
             for (const Draw &d : g_draws) {

@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 namespace con::loot
@@ -24,13 +25,16 @@ namespace con::loot
     namespace
     {
         // The game's objects by place: a list per 256-unit cell.
+        constexpr uint32_t kMenuOpen = 0x3adc, kBrowserOpen = 0x3ad4; // below gp
         constexpr uint32_t kGrid = 0x004fc0c0u, kCells = 120u * 120u, kNodeObject = 0xcu;
         constexpr uint32_t kFlags = 0xcu, kPosition = 0x10u, kItem = 0x148u, kTakeable = 0x100000u;
         constexpr uint32_t kViewProjection = 0x0037ef30u, kEye = 0x0037ee80u;
         // Its item tables, 64 bytes an entry, and an item's description: prefix and suffix, then four attributes.
         constexpr uint32_t kNamed = 0x0031fbe0u, kNamedEnd = 0x0032b2e0u, kPlain = 0x0032b320u, kPlainEnd = 0x00331e20u;
-        constexpr uint32_t kItemFlags = 8u, kPrefix = 0x20u, kSuffix = 0x21u, kAttributes = 0x24u;
-        constexpr uint64_t kMagic = uint64_t(1) << 33;
+        constexpr uint32_t kSuffix = 0x21u, kAttributes = 0x24u;
+        constexpr int16_t kArmorBonus = 0xd, kDamageIncrease = 0x23; // attributes, in per cent: what an item's material gives it
+        constexpr int16_t kMaterial[] = {kArmorBonus, 0xe, 0x14, 0x1d, kDamageIncrease, 0x24, 0x25}; // all a material brings, and 0xe the required level
+        constexpr int16_t kFine = 200;                               // elven and better
         constexpr float kGuard = 1000.0f;
         constexpr uint32_t kPlayers = 0x00408600u, kPlayerSize = 0x5db0u, kPlayerObject = 0x5570u;
         constexpr uint32_t kGetName = 0x00101c30u, kItemStats = 0x001b49c8u, kPrinted = 0x007d03d8u; // kPrinted: the shop's count of lines, by player
@@ -42,17 +46,21 @@ namespace con::loot
         constexpr float kReach = 48.0f;  // playerItemScan's: the box is then of the item it offers to pick up
         constexpr float kUnseen = 70.0f; // an item further than that and off the picture counts as this much further away
 
+        // Worn items: a pointer by slot, weapons one for hand to hand and one for ranged.
+        constexpr uint32_t kWorn = 0x5588u, kWornWeapon = 0x55c8u, kSlot = 0x1cu, kClass = 0x1eu;
+
         struct Look
         {
             uint32_t colour; // red in the low byte
             float height, strength;
+            std::u16string_view name;
         };
         constexpr std::array<Look, 5> kLooks = {{ // by mods::Rarity
-            {0xffffff, 70.0f, 0.30f},
-            {0xff7028, 130.0f, 0.75f},
-            {0x20d8ff, 170.0f, 0.85f},
-            {0xff40b0, 200.0f, 0.95f},
-            {0x1070ff, 260.0f, 1.0f},
+            {0xffffff, 70.0f, 0.30f, u"Common"},
+            {0xff7028, 130.0f, 0.75f, u"Magic"},
+            {0x20d8ff, 170.0f, 0.85f, u"Rare"},
+            {0xff40b0, 200.0f, 0.95f, u"Unique"},
+            {0x1070ff, 260.0f, 1.0f, u"Legendary"},
         }};
 
         std::mutex g_lock;
@@ -60,6 +68,7 @@ namespace con::loot
         std::atomic<bool> g_on{true};
         std::array<float, 16> g_matrix{};
         std::vector<bozo::render::Vertex> g_vertices;
+        std::array<uint32_t, 4> g_offered{}; // by player, the colour of the item in reach, 0 none or a common one
 
         template <typename T> T get(const uint8_t *rdram, uint32_t address)
         {
@@ -68,6 +77,8 @@ namespace con::loot
             return value;
         }
 
+        // The game knows only magic (a suffix, "of Embers") and named items. Its random items also get a material (rusty, oak,
+        // elven), which is an attribute like any other, and a required level: neither says anything until the material is a fine one.
         mods::Rarity rarity(const uint8_t *rdram, uint32_t item, bool named)
         {
             if (const mods::Item *own = mods::item(rdram, item))
@@ -76,12 +87,13 @@ namespace con::loot
                 return mods::Rarity::Legendary;
             if (named)
                 return mods::Rarity::Unique;
-            int32_t extras = (get<uint8_t>(rdram, item + kPrefix) != 0xff) + (get<uint8_t>(rdram, item + kSuffix) != 0xff);
-            for (uint32_t i = 0; i < 4; ++i)
-                extras += get<int16_t>(rdram, item + kAttributes + i * 8) != -1;
-            return extras >= 2 ? mods::Rarity::Rare
-                   : extras || get<uint64_t>(rdram, item + kItemFlags) & kMagic ? mods::Rarity::Magic
-                                                                                : mods::Rarity::Common;
+            bool magic = get<uint8_t>(rdram, item + kSuffix) != 0xff, fine = false;
+            for (uint32_t i = 0; i < 4; ++i) {
+                const auto attribute = get<int16_t>(rdram, item + kAttributes + i * 8);
+                magic |= attribute != -1 && std::ranges::find(kMaterial, attribute) == std::end(kMaterial);
+                fine |= (attribute == kArmorBonus || attribute == kDamageIncrease) && get<int16_t>(rdram, item + kAttributes + i * 8 + 2) >= kFine;
+            }
+            return magic && fine ? mods::Rarity::Rare : magic || fine ? mods::Rarity::Magic : mods::Rarity::Common;
         }
 
         // A line of the box: pieces beside each other, some behind a picture.
@@ -93,9 +105,50 @@ namespace con::loot
         };
         using Line = std::vector<Piece>;
 
-        // The game's own words for an item, as its box in the shop writes them for this player: what they lack is red. Also how
-        // many of the lines are its name.
-        std::pair<std::vector<Line>, size_t> describe(uint8_t *rdram, const R5900Context *ctx, Runtime *rt, uint32_t player, uint32_t item, uint32_t colour)
+        // One number a player can compare: its words without the figures (or none, with a picture), the middle of a range.
+        struct Stat
+        {
+            std::u16string name;
+            double value;
+            std::shared_ptr<const bozo::render::Texture> icon;
+            bool lighter = false; // less is better
+        };
+        std::optional<Stat> stat(const Piece &piece, bool lighter)
+        {
+            Stat out{{}, 0.0, piece.icon, lighter};
+            std::vector<double> values;
+            const std::u16string &t = piece.text;
+            for (size_t i = 0; i < t.size();) {
+                const auto digit = [&](size_t at) { return at < t.size() && t[at] >= u'0' && t[at] <= u'9'; };
+                const bool minus = t[i] == u'-' && digit(i + 1) && !(i && digit(i - 1));
+                if (!digit(i) && !minus) {
+                    if (t[i] != u'+' && !(t[i] == u'-' && i && digit(i - 1)))
+                        out.name += t[i];
+                    ++i;
+                    continue;
+                }
+                std::string number;
+                do
+                    number += char(t[i++]);
+                while (digit(i) || (i < t.size() && t[i] == u'.' && digit(i + 1)));
+                values.push_back(std::strtod(number.c_str(), nullptr));
+            }
+            if (values.empty())
+                return std::nullopt;
+            for (const double value : values)
+                out.value += value / double(values.size());
+            return out;
+        }
+
+        struct Description
+        {
+            std::vector<Line> lines;
+            size_t names = 0; // how many of them are its name
+            std::vector<Stat> stats;
+        };
+
+        // The game's own words for an item, as its box in the shop writes them for this player: what they lack is red.
+        Description describe(uint8_t *rdram, const R5900Context *ctx, Runtime *rt, uint32_t player, uint32_t item, uint32_t colour)
         {
             constexpr int32_t kX = 320, kTop = 100, kAttributesFrom = kTop + 0x28;
             std::vector<Line> lines;
@@ -145,19 +198,73 @@ namespace con::loot
             else if (type == 1)
                 icons.insert(icons.begin(), Icon::Armor);
             size_t numbers = 0;
+            std::vector<Stat> stats;
             int32_t row = -1;
             for (overlay::Print &line : printed) {
                 Piece piece{std::move(line.text), line.colour == kLacking ? 0x803030f0u : line.colour}; // the menus' red is too dark on the world
                 const bool number = numbers < icons.size() && line.top < kAttributesFrom;
                 if (number)
                     piece.icon = overlay::icon(icons[numbers++]);
+                if (!piece.text.starts_with(u"Required"))
+                    if (auto known = stat(piece, number && icons[numbers - 1] == Icon::Weight))
+                        stats.push_back(std::move(*known));
                 if ((number && numbers > 1) || (!number && line.top == row))
                     lines.back().push_back(std::move(piece));
                 else
                     lines.push_back({std::move(piece)});
                 row = line.top;
             }
-            return {std::move(lines), names};
+            return {std::move(lines), names, std::move(stats)};
+        }
+
+        // What the player wears where this item would go: 0 none, nothing for what is not worn.
+        std::optional<uint32_t> worn(const uint8_t *rdram, uint32_t player, uint32_t entry)
+        {
+            const uint32_t at = kPlayers + player * kPlayerSize;
+            const auto type = get<uint8_t>(rdram, entry + kType), slot = get<uint8_t>(rdram, entry + kSlot);
+            if (slot > 14) // 15: potions, stones and the like
+                return std::nullopt;
+            const auto in = [&](uint32_t s) { return get<uint32_t>(rdram, at + kWorn + s * 4); };
+            if (type == 0 && slot != 8) { // 8: arrows
+                const auto kind = get<uint8_t>(rdram, entry + kClass);
+                return get<uint32_t>(rdram, at + kWornWeapon + (kind == 4 || kind == 6 ? 4u : 0u)); // bows, thrown ones
+            }
+            if (slot == 5 && in(5) && !in(6)) // a second ring goes on the free finger
+                return 0u;
+            return in(slot);
+        }
+
+        // How the item differs from the one worn: better green, worse red.
+        std::vector<Line> compare(const std::vector<Stat> &now, const std::vector<Stat> &worn)
+        {
+            std::vector<Line> out(1);
+            const auto add = [&](const Stat &s, double by) {
+                if (std::fabs(by) < 0.05)
+                    return;
+                char figure[32];
+                std::snprintf(figure, sizeof figure, "%+.1f", by);
+                std::string text = figure;
+                if (text.ends_with(".0"))
+                    text.resize(text.size() - 2);
+                std::u16string words(text.begin(), text.end());
+                words = s.name.ends_with(u": ") ? s.name + words : words + s.name; // "Attack Bonus: +3", "+5 Strength Bonus"
+                Piece piece{std::move(words), (by > 0) != s.lighter ? 0x8050d050u : 0x804040f0u, s.icon};
+                if (s.icon)
+                    out.front().push_back(std::move(piece)); // the numbers beside each other
+                else
+                    out.push_back({std::move(piece)});
+            };
+            const auto same = [](const Stat &s) { return [&s](const Stat &other) { return other.name == s.name && other.icon == s.icon; }; };
+            for (const Stat &s : now) {
+                const auto it = std::find_if(worn.begin(), worn.end(), same(s));
+                add(s, s.value - (it == worn.end() ? 0.0 : it->value));
+            }
+            for (const Stat &s : worn)
+                if (std::none_of(now.begin(), now.end(), same(s)))
+                    add(s, -s.value);
+            if (out.front().empty())
+                out.erase(out.begin());
+            return out;
         }
 
         // A place above an item on the 2D screen; w is not above 0 behind the camera.
@@ -229,8 +336,26 @@ namespace con::loot
             if (place.w <= 0.0f)
                 place = {320.0f, 448.0f, 1.0f};
             const uint32_t item = object + kItem, entry = get<uint32_t>(rdram, item);
-            const uint32_t colour = 0x80000000u | (kLooks[size_t(rarity(rdram, item, entry >= kNamed && entry < kNamedEnd))].colour >> 1 & 0x7f7f7fu); // 2D: 0x80 is full
-            const auto [lines, names] = describe(rdram, ctx, rt, player, item, colour);
+            const Look &look = kLooks[size_t(rarity(rdram, item, entry >= kNamed && entry < kNamedEnd))];
+            const uint32_t colour = 0x80000000u | (look.colour >> 1 & 0x7f7f7fu); // 2D: 0x80 is full
+            if (&look != &kLooks[0])
+                g_offered[player] = colour;
+            Description described = describe(rdram, ctx, rt, player, item, colour);
+            std::vector<Line> &lines = described.lines;
+            lines.insert(lines.begin() + ptrdiff_t(described.names), {{std::u16string(look.name), colour}});
+            const size_t names = described.names + 1;
+            if (const auto other = worn(rdram, player, entry)) {
+                constexpr uint32_t kGrey = 0x80606870u;
+                if (!*other)
+                    lines.push_back({{u"Nothing worn there yet", kGrey}});
+                else {
+                    const Description own = describe(rdram, ctx, rt, player, *other, kGrey);
+                    std::vector<Line> change = compare(described.stats, own.stats);
+                    lines.push_back({{change.empty() ? u"As good as what you wear:" : u"Compared with what you wear:", kGrey}});
+                    lines.insert(lines.end(), own.lines.begin(), own.lines.begin() + ptrdiff_t(own.names));
+                    lines.insert(lines.end(), change.begin(), change.end());
+                }
+            }
             constexpr float kGap = 4.0f, kBetween = 12.0f; // after a picture, between pieces
             const auto width = [&](const Piece &piece) {
                 return overlay::label(rdram, ctx, kLayer, 0, 0, piece.text, 0, kTextSize) + (piece.icon ? kIcon + kGap : 0.0f);
@@ -326,6 +451,7 @@ namespace con::loot
     void frame(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
     {
         g_vertices.clear();
+        g_offered = {};
         struct Near
         {
             bool shown;
@@ -334,7 +460,10 @@ namespace con::loot
             uint32_t object = 0;
         };
         std::array<Near, 4> near{};
-        const uint32_t panels = overlay::panels();
+        // msg_draw offers nothing to pick up while a menu or the save screen is open; the boxes would show behind those.
+        const uint32_t gp = getRegU32(ctx, 28);
+        const bool menu = get<uint32_t>(rdram, gp - kMenuOpen) || get<uint32_t>(rdram, gp - kBrowserOpen);
+        const uint32_t panels = menu ? 0u : overlay::panels();
         for (uint32_t i = 0; i < near.size(); ++i) {
             const uint32_t object = get<uint32_t>(rdram, kPlayers + i * kPlayerSize + kPlayerObject);
             near[i].shown = (panels >> i & 1u) && object;
@@ -371,6 +500,8 @@ namespace con::loot
             if (near[i].object && std::none_of(near.begin(), near.begin() + i, [&](const Near &other) { return other.object == near[i].object; }))
                 tooltip(rdram, ctx, rt, i, near[i].object);
     }
+
+    uint32_t offered(uint32_t player) { return player < g_offered.size() ? g_offered[player] : 0u; }
 
     void submit()
     {

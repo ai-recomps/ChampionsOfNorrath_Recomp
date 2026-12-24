@@ -191,6 +191,7 @@ int main(int argc, char **argv)
     con::picture::install(bozo::app::userDirectory().string()); // picture.ini, likewise
     con::camera::setConfigDir(bozo::app::userDirectory().string()); // camera.ini, likewise
     con::loot::setConfigDir(bozo::app::userDirectory().string()); // loot.ini, likewise
+    con::widescreen::setConfigDir(bozo::app::userDirectory().string()); // aspect.ini, likewise
     con::mods::setConfigDir(bozo::app::userDirectory().string()); // mods.ini, likewise
     port->install(registry);
     con::menu::setVideo(

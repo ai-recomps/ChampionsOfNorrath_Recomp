@@ -6,6 +6,7 @@
 #include "con_loot.h"
 #include "con_menu.h"
 #include "con_mods.h"
+#include "con_net.h"
 #include "con_overlay.h"
 #include "con_saves.h"
 #include "con_particles.h"
@@ -214,6 +215,7 @@ namespace con::graphics
             con::camera::frame(rdram, ctx, rt);
             con::mods::frame(rdram, ctx, rt);
             con::loot::frame(rdram, ctx, rt);
+            con::net::frame();
             con::world::endFrame(clearColour);
             con::overlay::endFrame(rdram, ctx);
             // Last, and every frame, 2D-only ones too: the frame carries the overlay just published, and the window shows

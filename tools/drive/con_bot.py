@@ -13,6 +13,8 @@ STEP = 6
 
 SELECT_MODE, SELECT_PLAYER, NAME_LENGTH = 0x486CF8, 0x486CF0, 0x486D10  # playerSelectionTask's globals
 ABILITIES, NAME = 3, 4  # two of its screens; race, appearance and class take one CROSS each
+SCREEN = G.GP - 0x2E50
+MAIN_CURSOR, MULTIPLAYER_ROW, OPTIONS_ROW = 0x428744, 0x4286F0, 0x428710  # con_menu.cpp gives both rows Options' key
 EVERYONE, SELECT_FADING = 9, 0x486D88  # a party's mode, in which runtime/con_race_class.cpp has a panel per player
 
 
@@ -34,29 +36,24 @@ def press_panels(game, count):
         game.run(4)
 
 
-def create_party(game, count):
-    """From boot: a new game for `count` players, each made on the selection screens, into Kelethin."""
-    def tap(button, after):
-        for slot in range(count):
-            game.pad(button, player=slot)
-        game.run(6)
-        for slot in range(count):
-            game.pad(player=slot)
-        game.run(after)
+def tap(game, count, button, after):
+    for slot in range(count):
+        game.pad(button, player=slot)
+    game.run(6)
+    for slot in range(count):
+        game.pad(player=slot)
+    game.run(after)
 
-    tap((), 354)  # a press on frame 301 lands on a screen change and is lost
-    for n in range(6):  # the title menus: the first pad alone
-        game.press('CROSS' if n % 2 else 'START', 6, 114)
-    for _ in range(count - 1):
-        game.press('DOWN', 6, 60)
-    game.press('CROSS', 6, 200)
+
+def make_characters(game, count, over):
+    """From the new game's intro or its selection level through the selection screens, until over()."""
     spent = set()
     for n in range(80 * count + 80):
-        level = game.text(G.LEVEL_NAME)
-        if level == 'kelethin':
+        if over():
             break
+        level = game.text(G.LEVEL_NAME)
         if level != 'kelsel2':
-            tap('START' if level == 'kelsel' and n % 2 else 'CROSS', 60 if level == 'kelsel' else 114)  # START skips the scene
+            tap(game, count, 'START' if level == 'kelsel' and n % 2 else 'CROSS', 60 if level == 'kelsel' else 114)  # START skips the scene
             continue
         assert game.u32(G.PLAYER_COUNT) == count, 'player count menu'
         mode, player = game.u32(SELECT_MODE), game.u32(SELECT_PLAYER)
@@ -68,14 +65,47 @@ def create_party(game, count):
         if mode == ABILITIES and player not in spent:
             game.run(60)
             for _ in range(24):
-                tap('RIGHT', 12)
+                tap(game, count, 'RIGHT', 12)
             spent.add(player)
         elif mode == NAME and not game.u32(NAME_LENGTH):
             game.run(60)
             for button in ['CROSS'] * 3 + ['DOWN'] * 6 + ['RIGHT'] * 5:  # three letters (an empty name is refused), then Done
-                tap(button, 20)
-        tap('CROSS', 60)
-    assert game.text(G.LEVEL_NAME) == 'kelethin', game.text(G.LEVEL_NAME)
+                tap(game, count, button, 20)
+        tap(game, count, 'CROSS', 60)
+    assert over(), (game.text(G.LEVEL_NAME), game.u32(SELECT_MODE))
+
+
+def on_title(game):
+    return game.u32(SCREEN) == 0 and game.u32(MULTIPLAYER_ROW) == game.u32(OPTIONS_ROW) != 0
+
+
+def to_title(game):
+    """From the pictures at boot to the main menu, with the first pad alone."""
+    for n in range(12):
+        if n >= 4 and on_title(game):
+            break
+        game.press('CROSS' if n % 2 else 'START', 6, 114)
+    assert on_title(game), 'no title screen'
+
+
+def multiplayer_page(game):
+    """From the main menu to Local Co-op, the first row of the Multiplayer page."""
+    while game.u32(MAIN_CURSOR) & 127 != 1:
+        game.press('DOWN', 6, 30)
+    game.press('CROSS', 6, 60)
+
+
+def create_party(game, count):
+    """From boot: a new game for `count` players, each made on the selection screens, into Kelethin."""
+    tap(game, count, (), 354)  # a press on frame 301 lands on a screen change and is lost
+    to_title(game)
+    if count > 1:
+        multiplayer_page(game)
+        game.press('CROSS', 6, 60)  # Local Co-op, on Two Players
+        for _ in range(count - 2):
+            game.press('DOWN', 6, 60)
+    game.press('CROSS', 6, 200)  # or Singleplayer
+    make_characters(game, count, lambda: game.text(G.LEVEL_NAME) == 'kelethin')
 
 
 class Stuck(Exception):

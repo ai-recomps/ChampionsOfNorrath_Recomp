@@ -2,8 +2,12 @@
 // transport that replaces the EE-side libinet wrappers (sceInetSendTo/RecvFrom/..., game code that would RPC to an IOP
 // that does not exist here). Off until the player picks Multiplayer and Start on the title screen (con_menu.cpp): start()
 // connects while the page is still up, then the menu presses the front end's own developer item "Start Net Game"
-// (0x1c8fac: no SRS, DNAS or connect UI, kelethin, default players) and the game goes to its waiting screen. Until then
-// every override here passes through to the game's code.
+// (0x1c8fac: no SRS, DNAS or connect UI, kelethin, default players). It is sent to the character selection first, still
+// offline; once the character is accepted (allDone) the game goes online and to its waiting screen. Until then every
+// override here passes through to the game's code.
+//
+// The waiting screen's own packets carry the characters: "I am here" the sender's, "start" everyone's, with the player
+// order, so each peer makes the same players. The host starts with Cross once everyone in the room has a character.
 //
 // Settings: net.ini in the user folder (mode, room, relay, me, peers, port, level; the Online page writes it). Its mode is
 // only what the page offers, it never starts anything by itself.
@@ -27,6 +31,8 @@
 #include "con_net.h"
 
 #include "con_functions.h"
+#include "con_overlay.h"
+#include "con_race_class.h"
 
 #include "bozo/context.h"
 #include "bozo/libs/libraries.h"
@@ -54,8 +60,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <bit>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <thread>
@@ -119,6 +129,11 @@ namespace con::net
                            kNetStarted = 0x12f0u;
         constexpr uint32_t kLevelName = 0x34b660u, kPlayerName = 0x484c28u, kStartLevelSource = 0x4838a8u;
         constexpr uint32_t kGuestFrame = 0x100u;
+        // The way through the character selection: the front end's item (after its gameResetGameState call, and the level name it
+        // copies), the levels the selection goes to, numPlayers (gp-relative); the waiting screen's print of a peer, the
+        // accept button's character in the font
+        constexpr uint32_t kNetItemReset = 0x1c8fecu, kNetItemLevel = 0x46bf40u, kAfterAccept = 0x4389b8u, kAfterBack = 0x4389f8u,
+                           kPlayerCount = 0x34b8u, kWaitingLine = 0x12cf20u, kAcceptGlyph = 0x483f70u;
 
         using Clock = std::chrono::steady_clock;
         using GuestFunction = void (*)(uint8_t *, R5900Context *, Runtime *);
@@ -141,6 +156,13 @@ namespace con::net
             uint32_t mask = 0;
             std::string refused;
             Clock::time_point lastSend{}, lastRecv{};
+            // From the title screen (not from the environment, which starts the default players at once)
+            bool entering = false;  // the menu's press is on its way
+            bool choosing = false;  // in the character selection
+            bool chosen = false;    // `mine` is made
+            bool playing = false;   // the start packet was taken
+            race_class::Choice mine{};
+            std::map<uint32_t, race_class::Choice, std::greater<>> known; // by address (key()), in the game's player order
         } g;
 
         std::string g_configDir;
@@ -299,6 +321,116 @@ namespace con::net
             }
         }
 
+        // --- the waiting screen's packets ---
+        constexpr uint32_t kHere = 0xbd3du, kStart = 0xbd3eu; // the game's, four bytes; ours go on after them
+        constexpr uint8_t kMark[4] = {'C', 'o', 'N', '1'};
+        constexpr size_t kHead = 8, kPlayer = 4 + sizeof(race_class::Choice);
+        constexpr uint32_t kPeers = 0x4e2280u, kPeerSize = 0x44e0u, kPeerLocal = 0x44d4u, kPeerCount = 0x4194u; // the last gp-relative
+        constexpr uint32_t kPadPressed = 0x34bec4u, kCross = 0x40u;
+
+        uint32_t key(const uint8_t *address) // the game's four bytes, last octet first: it orders players by that, highest first
+        {
+            return uint32_t(address[0]) << 24 | uint32_t(address[1]) << 16 | uint32_t(address[2]) << 8 | address[3];
+        }
+        uint32_t key(in_addr ip)
+        {
+            uint8_t sce[16];
+            toSce(ip, sce);
+            return key(sce + 4);
+        }
+        uint32_t ownKey() { return key(g.relay ? virtualIp(std::max(g.slot, 0)) : g.me); }
+
+        int missing() // room members without a character yet; forgets those who left
+        {
+            if (!g.relay) // shortcut: a LAN has no member list, so Cross can leave out who still chooses; ask net.ini's peers if that bites
+                return 0;
+            int without = 0;
+            for (int slot = 0; slot < 4; ++slot)
+                if (!(g.mask >> slot & 1))
+                    g.known.erase(key(virtualIp(slot)));
+                else
+                    without += !g.known.contains(key(virtualIp(slot)));
+            return without;
+        }
+        bool starter() { return !g.relay || g.slot == std::countr_zero(g.mask); } // the host, or whoever is left first
+
+        // What goes out for one of the game's two packets; empty: not now.
+        std::vector<uint8_t> outgoing(uint8_t *rdram, uint32_t word)
+        {
+            std::vector<uint8_t> out(kHead);
+            std::memcpy(out.data(), &word, 4);
+            std::memcpy(out.data() + 4, kMark, 4);
+            if (word == kHere)
+            {
+                out.insert(out.end(), g.mine.begin(), g.mine.end());
+                return out;
+            }
+            uint32_t pad;
+            std::memcpy(&pad, at(rdram, kPadPressed), 4);
+            if (!(pad & kCross) || missing() || !starter() || !g.known.contains(ownKey()) || g.known.size() > 4)
+                return {}; // the game itself would start as soon as it sees two
+            for (const auto &[address, choice] : g.known)
+            {
+                for (int shift = 24; shift >= 0; shift -= 8)
+                    out.push_back(uint8_t(address >> shift));
+                out.insert(out.end(), choice.begin(), choice.end());
+            }
+            return out;
+        }
+
+        // A packet for the game's waiting screen, from `address`. False: not for the game.
+        bool incoming(uint8_t *rdram, uint32_t gp, const uint8_t *data, int &len, uint32_t address)
+        {
+            uint32_t word = 0;
+            if (!g.chosen || len < 4)
+                return true;
+            std::memcpy(&word, data, 4);
+            if (word != kHere && word != kStart)
+                return true;
+            const bool ours = size_t(len) >= kHead && std::memcmp(data + 4, kMark, 4) == 0;
+            if (g.playing)
+                return !ours; // the start packet comes eight times
+            if (!ours) // a version from before the character selection
+                return false;
+            const size_t rest = size_t(len) - kHead;
+            const auto choice = [&](size_t from) {
+                race_class::Choice c;
+                std::memcpy(c.data(), data + from, c.size());
+                return c;
+            };
+            len = 4;
+            if (word == kHere)
+            {
+                if (rest != sizeof(race_class::Choice))
+                    return false;
+                g.known[address] = choice(kHead);
+                return true;
+            }
+            const size_t count = rest / kPlayer;
+            if (rest % kPlayer || count < 1 || count > 4)
+                return false;
+            std::map<uint32_t, race_class::Choice, std::greater<>> players;
+            for (size_t i = 0; i < count; ++i)
+                players[key(data + kHead + i * kPlayer)] = choice(kHead + i * kPlayer + 4);
+            if (players.size() != count || !players.contains(ownKey()) || !players.contains(address))
+                return false;
+            uint32_t slot = 0;
+            for (const auto &[who, made] : players)
+            {
+                uint8_t *peer = at(rdram, kPeers + slot * kPeerSize);
+                for (int i = 0; i < 4; ++i)
+                    peer[i] = uint8_t(who >> (24 - 8 * i));
+                const uint32_t port = g.port;
+                std::memcpy(peer + 4, &port, 4);
+                peer[kPeerLocal] = who == ownKey();
+                race_class::choose(rdram, slot++, made);
+            }
+            std::memcpy(at(rdram, gp - kPeerCount), &slot, 4);
+            race_class::enforce(rdram);
+            g.playing = true;
+            return true;
+        }
+
         void hangUp() // leaves the room and closes the socket
         {
             if (g.sock != kNoSocket && g.relay && g.slot >= 0)
@@ -310,6 +442,8 @@ namespace con::net
                 closeSocket(g.sock);
             g.sock = kNoSocket;
             g.slot = -1, g.mask = 0, g.refused.clear();
+            g.entering = g.choosing = g.chosen = g.playing = false;
+            g.known.clear();
         }
 
         // Host names are looked up on a thread of their own: a slow or missing name server must not stop the picture.
@@ -433,7 +567,7 @@ namespace con::net
         void inetSendTo(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             logCall("sceInetSendTo", ctx);
-            const uint32_t len = getRegU32(ctx, 8);
+            uint32_t len = getRegU32(ctx, 8);
             const uint8_t *data = at(rdram, getRegU32(ctx, 7)), *addr = at(rdram, getRegU32(ctx, 10));
             const uint16_t port = static_cast<uint16_t>(getRegU32(ctx, 11));
             if (g.sock == kNoSocket)
@@ -442,6 +576,14 @@ namespace con::net
             {
                 std::fprintf(stderr, "[con:net]   to %s:%u ", dotted(addr).c_str(), port);
                 hexdump("send", data, len);
+            }
+            std::vector<uint8_t> own;
+            uint32_t word = 0;
+            if (g.chosen && !g.playing && len == 4 && (std::memcpy(&word, data, 4), word == kHere || word == kStart))
+            {
+                if (own = outgoing(rdram, word); own.empty())
+                    return ret(ctx, 4);
+                data = own.data(), len = static_cast<uint32_t>(own.size());
             }
             if (g.relay)
             {
@@ -474,7 +616,11 @@ namespace con::net
             {
                 relayKeepalive();
                 int src = 0;
-                const int len = relayRecv(at(rdram, getRegU32(ctx, 7)), getRegU32(ctx, 8), src);
+                uint8_t *data = at(rdram, getRegU32(ctx, 7));
+                int len;
+                do
+                    len = relayRecv(data, getRegU32(ctx, 8), src);
+                while (len >= 0 && !incoming(rdram, getRegU32(ctx, 28), data, len, key(virtualIp(src))));
                 if (len < 0)
                     return ret(ctx, -1);
                 if (const uint32_t out = getRegU32(ctx, 10))
@@ -491,8 +637,13 @@ namespace con::net
                 return ret(ctx, len);
             }
             sockaddr_in from{};
-            socklen_t fromLen = sizeof from;
-            const ssize_t n = recvfrom(g.sock, reinterpret_cast<char *>(at(rdram, getRegU32(ctx, 7))), static_cast<int>(getRegU32(ctx, 8)), 0, reinterpret_cast<sockaddr *>(&from), &fromLen);
+            socklen_t fromLen;
+            uint8_t *data = at(rdram, getRegU32(ctx, 7));
+            int n;
+            do
+                fromLen = sizeof from,
+                n = static_cast<int>(recvfrom(g.sock, reinterpret_cast<char *>(data), static_cast<int>(getRegU32(ctx, 8)), 0, reinterpret_cast<sockaddr *>(&from), &fromLen));
+            while (n >= 0 && !incoming(rdram, getRegU32(ctx, 28), data, n, key(from.sin_addr)));
             if (n < 0)
                 return ret(ctx, -1);
             if (const uint32_t out = getRegU32(ctx, 10))
@@ -550,6 +701,80 @@ namespace con::net
             bozo::port::libraries(rt).rand.state = 1;
             put<uint32_t>(rdram, getRegU32(ctx, 28) - kRandomSeed, 0u);
             netStart__Fv_0x135110(rdram, ctx, rt);
+        }
+
+        void text(uint8_t *rdram, uint32_t address, const std::string &s) { std::memcpy(at(rdram, address), s.c_str(), s.size() + 1); }
+
+        // "Start Net Game" resets the game just before it makes its players: there it becomes the single-player new game,
+        // straight to the selection level (the item copies its level's name, nine bytes, right after).
+        void resetGameState(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (g.entering && getRegU32(ctx, 31) == kNetItemReset)
+            {
+                const uint32_t gp = getRegU32(ctx, 28);
+                g.entering = false, g.choosing = true;
+                put<uint8_t>(rdram, gp - kNetworkMode, 0);
+                put<uint8_t>(rdram, gp - kBroadCastStart, 0);
+                put<uint32_t>(rdram, gp - kPlayerCount, 1u);
+                race_class::beginAlone(rdram);
+                text(rdram, kNetItemLevel, "kelsel2");
+                text(rdram, kAfterAccept, g.level);
+                text(rdram, kAfterBack, ""); // the title screen
+            }
+            gameResetGameState__Fv_0x1cd1e0(rdram, ctx, rt);
+        }
+
+        void allDone(uint8_t *rdram, R5900Context *ctx, Runtime *rt) // the selection's end: a0 not 0 is Back
+        {
+            if (g.choosing)
+            {
+                const uint32_t gp = getRegU32(ctx, 28);
+                g.choosing = false;
+                text(rdram, kNetItemLevel, "kelethin");
+                if (getRegU32(ctx, 4))
+                    stop();
+                else
+                {
+                    g.mine = race_class::choice(rdram);
+                    g.chosen = true;
+                    put<uint8_t>(rdram, gp - kNetworkMode, 1);
+                    put<uint8_t>(rdram, gp - kBroadCastStart, 1);
+                    put<uint32_t>(rdram, gp - kNetStarted, 0u);
+                    put<uint32_t>(rdram, gp - kGameDifficulty, 1u);
+                }
+            }
+            allDone__Fi_0x27dde0(rdram, ctx, rt);
+        }
+
+        // The waiting screen lists its peers' addresses: their characters instead, and what it waits for under them.
+        void printCentered(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (g.chosen && getRegU32(ctx, 31) == kWaitingLine)
+            {
+                const uint32_t row = getRegU32(ctx, 18) - 1; // s2, already counted on
+                uint32_t count;
+                std::memcpy(&count, at(rdram, getRegU32(ctx, 28) - kPeerCount), 4);
+                if (row < 4)
+                    if (const auto who = g.known.find(key(at(rdram, kPeers + row * kPeerSize))); who != g.known.end())
+                        text(rdram, getRegU32(ctx, 6), race_class::describe(who->second)); // the caller's buffer has 208 bytes
+                if (row + 1 == count)
+                {
+                    const auto centered = [&](float y, const std::u16string &s) {
+                        const float wide = overlay::label(rdram, ctx, 3, 0, 0, s, 0);
+                        overlay::label(rdram, ctx, 3, 320.0f - wide / 2, y, s, 0x80808080u);
+                    };
+                    const int without = missing();
+                    uint32_t accept;
+                    std::memcpy(&accept, at(rdram, kAcceptGlyph), 4);
+                    if (g.relay)
+                        centered(180, u"Room " + std::u16string(g.cfg.room.begin(), g.cfg.room.end()));
+                    centered(205, without        ? u"Waiting for " + std::u16string(1, char16_t(u'0' + without)) + u" more to choose a character"
+                                  : !starter()   ? u"Waiting for the host to start"
+                                  : count < 2    ? u"Waiting for other players"
+                                                 : std::u16string(1, char16_t(accept)) + u"Start");
+                }
+            }
+            fontPrintCentered__FiiPci_0x174420(rdram, ctx, rt);
         }
 
         // main reads the "--net" argument, which skips the front end; do the same without an argument
@@ -813,7 +1038,16 @@ namespace con::net
         g.begun = {};
     }
 
-    void enter(uint8_t *rdram, uint32_t gp) { put<uint32_t>(rdram, gp - kNetStarted, 0u); }
+    void enter() { g.entering = true; }
+
+    void frame() // the room stays ours while a character is made (the relay drops who is silent for 30 s)
+    {
+        if (!g.choosing || !g.relay || g.sock == kNoSocket)
+            return;
+        relayKeepalive();
+        for (int src; relayRecv(nullptr, 0, src) >= 0;)
+            ; // those done already say so again every second
+    }
 
     void install(bozo::port::Registry &runtime)
     {
@@ -832,6 +1066,10 @@ namespace con::net
         runtime.registerFunction(0x2cc4a8u, &whenOn<inetZero, commProcessReal__Fv_0x2cc4a8>); // USB voice chat: its lgAudEnumerate hangs
         runtime.registerFunction(kNetInit, &whenOn<netInit, netInit__Fv_0x131170>);
         runtime.registerFunction(kNetStart, &whenOn<netStart, netStart__Fv_0x135110>);
+
+        runtime.registerFunction(0x1cd1e0u, &whenOn<resetGameState, gameResetGameState__Fv_0x1cd1e0>);
+        runtime.registerFunction(0x27dde0u, &whenOn<allDone, allDone__Fi_0x27dde0>);
+        runtime.registerFunction(0x174420u, &whenOn<printCentered, fontPrintCentered__FiiPci_0x174420>);
 
         // Tests: the environment starts online at boot. CON_NET: host/join/lan a mode, anything else but 0 LAN.
         const auto env = [](const char *name) { const char *v = std::getenv(name); return std::string(v ? v : ""); };

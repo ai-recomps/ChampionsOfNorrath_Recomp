@@ -49,6 +49,28 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc30] - 2026-12-24
+
+Test release. Online, everyone needs this version: it does not play together with older ones.
+
+### Added
+- Options > Display > Aspect Ratio: 16:9, 16:10, 21:9 or 32:9.
+- The box over loot names its rarity and compares the item with the one you wear: green is better, red is worse.
+- Online, every player makes a character of their own before the game starts, instead of a ready-made one.
+
+### Changed
+- Multiplayer on the title screen offers Local Co-op and Online Multiplayer. Singleplayer goes straight to the
+  difficulty and no longer asks for the number of players.
+- Loot beams, boxes and the "Pick up" line show the real rarity: before, nearly every item counted as Rare.
+- The loot box hides while a menu is open.
+
+### Fixed
+- A gate portal no longer wipes the picture behind it.
+- Over-the-shoulder camera: distant things in Kelethin no longer turn blue.
+- Items you hover over in the inventory turn upright, about their own middle.
+- Options no longer flashes when it opens, "Save Game" no longer lies behind the list's border, and the sound menu's text
+  fits its row.
+
 ## [0.1.0-rc29] - 2026-12-24
 
 Test release.

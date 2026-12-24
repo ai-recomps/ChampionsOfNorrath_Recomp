@@ -16,6 +16,7 @@
 #include "con_mods.h"
 #include "con_name.h"
 #include "con_overlay.h"
+#include "con_race_class.h"
 
 #include "bozo/context.h"
 #include "bozo/port.h"
@@ -426,7 +427,8 @@ namespace con::race_class
         // panel of ours driven by their own pad: look, class, abilities, name, ready. The room shows the character of
         // whoever changed theirs last. Once all are ready their entries go the game's way out (mode 5).
         constexpr uint32_t kHeldMode = 9u, kExitMode = 1u, kLeaveMode = 5u;
-        constexpr uint32_t kMakeCount = 0x486002u, kMakeFirst = 0x486003u; // bytes
+        constexpr uint32_t kMakeCount = 0x486002u, kMakeFirst = 0x486003u, kMakeNew = 0x486004u; // bytes
+        constexpr uint32_t kExitQuestion = 0x486008u, kEnforce = 0x485ec0u; // playerSelectionEnforce does its work once when set
         constexpr uint32_t kFadingIn = 0x486d88u, kStartExitFade = 0x486d2eu, kRequestToExit = 0x486d1cu;
         constexpr uint32_t kLockAlpha = 0x486d08u, kFlareAlpha = 0x486d3cu, kBodyAlpha = 0x486d4cu;
         constexpr uint32_t kMoveTime = 0x486d34u, kMoveStep = 0x486d38u, kMoveScale = 0x486d40u;
@@ -1069,6 +1071,61 @@ namespace con::race_class
             return;
         }
         selectionText(rdram, ctx, rt);
+    }
+
+    void beginAlone(uint8_t *rdram) // as the front end's new game does (0x1c9300)
+    {
+        store<uint8_t>(rdram, kMakeCount, 1);
+        store<uint8_t>(rdram, kMakeFirst, 0);
+        store<uint8_t>(rdram, kMakeNew, 1);
+        store<uint32_t>(rdram, kExitQuestion, lookup(rdram, "selectExit"));
+    }
+
+    Choice choice(uint8_t *rdram)
+    {
+        Choice c{};
+        std::memcpy(c.data(), at(rdram, kSelection), kSelectionSize);
+        c[kSelectionSize] = uint8_t(int8_t(g_chosen[0]));
+        return c;
+    }
+
+    void choose(uint8_t *rdram, uint32_t slot, const Choice &from)
+    {
+        Choice c = from;
+        c[31] = 0;
+        for (uint32_t i = 0; i < 31 && c[i]; ++i)
+            if (c[i] < 32 || c[i] > 126)
+                c[i] = '?';
+        c[32] = std::min<uint8_t>(c[32], kClasses * 2 - 1);
+        Maker m; // only for the ranges of that character's look
+        m.hero = c[32] / 2, m.sex = c[32] % 2;
+        const auto look = settings(rdram, m); // skin, hair, colour, beard
+        constexpr uint32_t kAt[] = {35, 33, 34, 36};
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            const int32_t low = look[i].low;
+            c[kAt[i]] = uint8_t(int8_t(std::clamp<int32_t>(int8_t(c[kAt[i]]), low, low + std::max(look[i].count, 1) - 1)));
+            c[37 + i] = std::min<uint8_t>(c[37 + i], kStatMax);
+        }
+        std::memcpy(at(rdram, kSelection + slot * kSelectionSize), c.data(), kSelectionSize);
+        const int32_t chosen = int8_t(c[kSelectionSize]);
+        g_chosen[slot] = chosen >= 0 && chosen < picks() ? chosen : -1;
+    }
+
+    void enforce(uint8_t *rdram) { store<uint32_t>(rdram, kEnforce, 1u); }
+
+    std::string describe(const Choice &c)
+    {
+        const int32_t race = std::min<int32_t>(c[32] / 2, kClasses - 1), chosen = int8_t(c[kSelectionSize]);
+        std::string out(reinterpret_cast<const char *>(c.data()), strnlen(reinterpret_cast<const char *>(c.data()), 31));
+        std::u16string kind = std::u16string(kRaceNames[race]) + u" ";
+        for (int32_t pick = 0; pick < picks(); ++pick)
+            if (classOf(pick) == (chosen < 0 ? kHeroClass[race] : chosen))
+                kind += nameOf(pick);
+        out += ", ";
+        for (const char16_t c16 : kind)
+            out += char(c16);
+        return out;
     }
 
     // Once a frame: the selection texts put back and the racial bonus taken off after calls that left mid-call.

@@ -16,12 +16,14 @@
 // the mode menu (0x428730: Normal Game, Internet Game) starts there. While the main menu is the one drawn, run or
 // positioned, its rows become Singleplayer (Start New Game's row), Multiplayer (a copy of Options' row), Load Saved Game,
 // Options, Credits and Quit to Desktop, over the mode menu's two rows; any other menu given to those three functions
-// puts all seven back. The game acts on a row's label key, not its number, so Multiplayer opens Options (here on its
-// Online page, back there leaves it) and Quit means nothing to it (accept on it is eaten here and closes the program).
+// puts all seven back. The game acts on a row's label key, not its number, so Multiplayer opens Options (here on a
+// page with Local Co-op and Online Multiplayer; back there leaves it) and Quit means nothing to it (accept on it is eaten here and closes the program).
 // Start on that page connects while the page is up (con_net.h), leaves Options, and answers the main menu with accept on a
 // row renamed to the front end's developer item "Start Net Game": the game goes online by itself from there.
 // Start New Game leads to the mode menu, which is never shown now: on Singleplayer it is answered with accept on Normal
-// Game (the 1-4 players menu), on its way back with back (the main menu), both pressed on the pad the game reads.
+// Game, on its way back with back (the main menu), both pressed on the pad the game reads. Next is the players menu
+// (0x4287F0), answered the same way with one player. Local Co-op leaves Options, answers the main menu with accept on
+// Start New Game, and does show the players menu, without its first row.
 //
 // Two native instruction sites in menuDraw (0x1934A8) write the texts: after a row's label is copied (0x1937E8: our
 // names, and the values of our rows), and before the row is measured and drawn (0x1938BC: "Label : value" becomes
@@ -36,6 +38,7 @@
 #include "con_functions.h"
 #include "con_loot.h"
 #include "con_net.h"
+#include "con_widescreen.h"
 
 #include "bozo/context.h"
 
@@ -55,7 +58,7 @@ namespace con::menu
     namespace
     {
         constexpr uint32_t kMenuRun = 0x00192f38u, kMenuDraw = 0x001934a8u, kMenuSetPos = 0x001940e0u;
-        constexpr uint32_t kMainMenu = 0x004286e0u, kModeMenu = 0x00428730u, kMainWords = 28; // 7 rows
+        constexpr uint32_t kMainMenu = 0x004286e0u, kModeMenu = 0x00428730u, kPlayersMenu = 0x004287f0u, kMainWords = 28; // 7 rows
         constexpr uint32_t kSingleRow = kMainMenu, kMultiRow = kMainMenu + 16, kQuitRow = kMainMenu + 80;
         constexpr uint32_t kQuitRowKey = 0x0046ab10u; // "menu_normalgame", any key: the label site names the row
         constexpr uint32_t kStartNetKey = 0x0046c070u; // "Start Net Game", which no menu lists but the front end acts on
@@ -81,8 +84,8 @@ namespace con::menu
         void st16(uint32_t a, uint16_t v) { std::memcpy(g_ram + (a & 0x1ffffffu), &v, 2); }
 
         // ---- The pages -------------------------------------------------------------------------------------------
-        enum Page { Closed, Top, AudioPage, ControlsPage, DisplayPage, GameplayPage, OnlinePage };
-        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Beams, Back, Assign, NetMode, NetCode, NetRelay, NetStatus, NetStart };
+        enum Page { Closed, Top, AudioPage, ControlsPage, DisplayPage, GameplayPage, OnlinePage, MultiPage };
+        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Beams, Aspect, Local, Back, Assign, NetMode, NetCode, NetRelay, NetStatus, NetStart };
         struct Item
         {
             const char *name;
@@ -94,10 +97,10 @@ namespace con::menu
             {},
             {{"Audio", Open, AudioPage}, {"Controls", Open, ControlsPage}, {"Display", Open, DisplayPage},
              {"Gameplay", Open, GameplayPage}, {"Online", Open, OnlinePage}},
-            {{"Music Volume", Game, 1}, {"Sound Effects Volume", Game, 2}, {"Stereo", Game, 7}, {"Back", Back, 0}},
+            {{"Effects Volume", Game, 2}, {"Music Volume", Game, 1}, {"Stereo", Game, 7}, {"Back", Back, 0}},
             {{"Assign Controllers", Assign, 0}, {"Controller Setup...", Game, kControllerRow},
              {"Reverse Camera Inputs", Game, 5}, {"Vibration", Game, 6}, {"Back", Back, 0}},
-            {{"Anti-Aliasing", Smooth, 0}, {"Brightness", Game, 0}, {"Color Saturation", Saturation, 0},
+            {{"Anti-Aliasing", Smooth, 0}, {"Aspect Ratio", Aspect, 0}, {"Brightness", Game, 0}, {"Color Saturation", Saturation, 0},
              {"Contrast", Contrast, 0}, {"Depth Shading", Shading, 0}, {"Display Mode", Mode, 0}, {"Gamma", Gamma, 0}, {"Glow", Glow, 0},
              {"Internal Resolution", Scale, 0}, {"Sharpness", Sharp, 0}, {"Surface Relief", Relief, 0}, {"Texture Detail", Detail, 0}, {"Texture Smoothing", Texture, 0}, {"Window Size", Size, 0},
              {"Back", Back, 0}},
@@ -105,6 +108,7 @@ namespace con::menu
              {"Damage Text", Game, 10}, {"Loot Beams", Beams, 0}, {"Player Markers", Game, 12}, {"Subtitles", Game, 9}, {"Back", Back, 0}},
             {{"Start", NetStart, 0}, {"Mode", NetMode, 0}, {"Room Code", NetCode, 0}, {"Relay", NetRelay, 0},
              {"Status", NetStatus, 0}, {"Back", Back, 0}},
+            {{"Local Co-op", Local, 0}, {"Online Multiplayer", Open, OnlinePage}, {"Back", Back, 0}}, // the main menu's Multiplayer
         };
         constexpr float kScales[] = {0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
         constexpr int kSamples[] = {0, 2, 4, 8}, kSmoothing[] = {0, 1, 2, 4, 8, 16}, kDetails[] = {1, 2, 4};
@@ -124,7 +128,10 @@ namespace con::menu
         uint32_t g_rows = 0;           // its rows before the end row
         uint32_t g_saved[4 * (kMaxRows + 1)]{};
         Page g_page = Closed;
-        bool g_direct = false;          // the Online page was opened from the main menu's Multiplayer: back leaves Options
+        bool g_direct = false;          // the Multiplayer page was opened from the main menu: back there leaves Options
+        bool g_leave = false;           // Options is given back: press back for menuRun's caller
+        bool g_toLocal = false;         // Local Co-op was chosen: on the way out of Options
+        bool g_left = false;            // Options was just given back: until the next menuRun it is on its way out
         Page g_resume = Closed;        // the page to show when the table is shown again (back from the controller setup)
 
         // ---- The Online page: net.ini's settings (con_net.h), saved at once; Start uses them -------------------------
@@ -266,7 +273,7 @@ namespace con::menu
         {
             g_page = page;
             g_edit = Edit::None;
-            g_direct = g_direct && page == OnlinePage;
+            g_direct = g_direct && (page == OnlinePage || page == MultiPage);
             if (page == OnlinePage) {
                 g_net = net::load();
                 if (g_net.mode == "host" && g_net.room.empty()) {
@@ -294,7 +301,7 @@ namespace con::menu
                 ++n;
             g_table = rows;
             g_rows = n;
-            for (uint32_t i = 0; i < 4 * (n + 1); ++i)
+            for (uint32_t i = 0; i < std::size(g_saved); ++i) // our longest page reaches past the end row
                 g_saved[i] = ld32(rows + 4 * i);
             {
                 std::lock_guard<std::mutex> lock(g_videoLock);
@@ -307,10 +314,11 @@ namespace con::menu
 
         void close()
         {
-            for (uint32_t i = 0; i < 4 * (g_rows + 1); ++i)
+            for (uint32_t i = 0; i < std::size(g_saved); ++i)
                 st32(g_table + 4 * i, g_saved[i]);
             g_table = 0;
             g_page = Closed;
+            g_left = true;
         }
 
         // The value `step` places after the last one that is not over `now`, around the end.
@@ -335,6 +343,10 @@ namespace con::menu
                 return con::camera::setShoulder(!con::camera::shoulder());
             if (own == Beams)
                 return con::loot::setBeams(!con::loot::beams());
+            if (own == Aspect) {
+                const int n = int(con::widescreen::kAspects.size());
+                return con::widescreen::setChoice((con::widescreen::choice() + step + n) % n);
+            }
             std::lock_guard<std::mutex> lock(g_videoLock);
             Video &v = g_video;
             if (own == Mode)
@@ -402,6 +414,16 @@ namespace con::menu
             return g_go == Go::Leaving;
         }
 
+        void up() // from a page to the one that opened it
+        {
+            if (g_page == MultiPage)
+                g_leave = true, close();
+            else if (g_direct)
+                show(MultiPage, 1);
+            else
+                show(Top, uint32_t(g_page - AudioPage));
+        }
+
         void input(uint32_t rows, uint32_t pad)
         {
             if (g_table && rows != g_table)
@@ -424,14 +446,12 @@ namespace con::menu
             const uint32_t accept = ld32(kAcceptMask), back = ld32(kBackMask);
             const uint32_t bits = pressed(pad);
             if (bits & back) {
-                if (g_page == Top || (g_page == OnlinePage && g_direct)) {
-                    g_direct = false;
+                if (g_page == Top || g_page == MultiPage) {
                     close(); // let it through: the game leaves Options
                     return;
                 }
                 pressed(pad, back);
-                const Page from = g_page;
-                show(Top, uint32_t(from - AudioPage));
+                up();
                 return;
             }
             if (cursor >= items.size())
@@ -448,7 +468,11 @@ namespace con::menu
                 if (item.own == Open)
                     show(Page(item.row), 0);
                 else if (item.own == Back)
-                    show(Top, uint32_t(g_page - AudioPage));
+                    up();
+                else if (item.own == Local) {
+                    g_toLocal = g_leave = true;
+                    close();
+                }
                 else if (item.own == Game && ld32(g_table + 16 * cursor + 4) == 3) {
                     const uint32_t value = ld32(g_table + 16 * cursor + 8);
                     st32(value, ld32(value) ? 0 : 1);
@@ -463,7 +487,7 @@ namespace con::menu
                     change(item.own, 1);
                 return;
             }
-            if ((bits & (kLeft | kRight)) && item.own != Game && item.own != Open && item.own != Back && item.own != Assign) {
+            if ((bits & (kLeft | kRight)) && item.own != Game && item.own != Open && item.own != Back && item.own != Local && item.own != Assign) {
                 if (item.own == NetMode)
                     netChange(item.own, (bits & kRight) ? 1 : -1);
                 else if (item.own < NetMode)
@@ -474,6 +498,8 @@ namespace con::menu
         // ---- The main menu's rows --------------------------------------------------------------------------------
         uint32_t g_main[kMainWords]; // the game's seven rows, from the first time the main menu is seen
         bool g_haveMain = false, g_toPlayers = false, g_fromMulti = false; // g_fromMulti: Options was entered by Multiplayer
+        bool g_solo = true, g_toParty = false; // Singleplayer, not Local Co-op, was chosen; the players menu is on its way in, not back
+        bool secondPad() { return ld32(kFrontPads + kPadStride + 4u) != 0; } // what the game gives the players menu's rows by
 
         bool mainShown() { return ld32(kMultiRow) == ld32(kMainMenu + 48); } // Options' key twice: only ours
 
@@ -496,7 +522,7 @@ namespace con::menu
                     for (uint32_t w = 0; w < 4; ++w)
                         st32(kMainMenu + 16 * r + 4 * w, g_main[4 * kOursFrom[r] + w]);
                 setRow(kQuitRow, kQuitRowKey, 0);
-                setRow(kQuitRow + 16, 0, (end & ~127u) | (cursor == 2 && g_fromMulti ? 1u : kOursOf[cursor < 4 ? cursor : 0]));
+                setRow(kQuitRow + 16, 0, (end & ~127u) | ((cursor == 2 && g_fromMulti) || (cursor == 0 && !g_solo) ? 1u : kOursOf[cursor < 4 ? cursor : 0]));
             }
             else if (g_haveMain) {
                 const uint32_t end = ld32(kQuitRow + 20), cursor = end & 127u;
@@ -518,6 +544,10 @@ namespace con::menu
         {
             if ((row == kSingleRow || row == kMultiRow || row == kQuitRow) && mainShown()) {
                 put(text, row == kSingleRow ? "Singleplayer" : row == kMultiRow ? "Multiplayer" : "Quit to Desktop");
+                return;
+            }
+            if (row == kPlayersMenu && !g_solo) { // only seen when no second controller is there
+                put(text, "Connect a second controller");
                 return;
             }
             if (!g_table || row < g_table || row >= endRow())
@@ -569,6 +599,7 @@ namespace con::menu
                 else std::snprintf(value, sizeof value, "Original");
                 break;
             case Beams: std::snprintf(value, sizeof value, "%s", con::loot::beams() ? "On" : "Off"); break;
+            case Aspect: std::snprintf(value, sizeof value, "%s", con::widescreen::kAspects[size_t(con::widescreen::choice())].name); break;
             case Camera: std::snprintf(value, sizeof value, "%s", con::camera::shoulder() ? "Over the Shoulder" : "Classic"); break;
             default: break;
             }
@@ -600,17 +631,43 @@ namespace con::menu
                 put(text, s.substr(0, s.size() - 3));
         }
 
+        // The players menu, before it is drawn or run: with one player on its first row, else without that row.
+        void party()
+        {
+            const uint32_t end = kPlayersMenu + 64 + 4, cursor = ld32(end) & 127u;
+            const bool hide = !g_solo && secondPad();
+            st32(kPlayersMenu + 12, hide);
+            if (hide ? cursor == 0 : cursor != 0)
+                st32(end, (ld32(end) & ~127u) | uint32_t(hide));
+        }
+
         void menuRun(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             g_ram = rdram;
             const uint32_t menu = getRegU32(ctx, 4), pad = getRegU32(ctx, 5);
+            g_left = false;
             syncMain(menu);
             const uint32_t accept = ld32(kAcceptMask);
             if (menu == kModeMenu) { // never shown: pressed through, accept or back
                 pressed(pad, ~0u);
                 menuRun__FP4MenuP3padPi_0x192f38(rdram, ctx, rt);
                 press(pad, g_toPlayers ? accept : ld32(kBackMask));
+                g_toParty = g_toPlayers;
+                if (const uint32_t cursor = kQuitRow + 20; !g_toPlayers && !g_solo) // back from Local Co-op: on Multiplayer
+                    st32(cursor, (ld32(cursor) & ~127u) | 1u);
                 g_toPlayers = false;
+                return;
+            }
+            if (menu == kPlayersMenu) {
+                party();
+                if (g_solo)
+                    pressed(pad, ~0u);
+                else if (!secondPad())
+                    pressed(pad, accept);
+                menuRun__FP4MenuP3padPi_0x192f38(rdram, ctx, rt);
+                if (g_solo)
+                    press(pad, g_toParty ? accept : ld32(kBackMask));
+                g_toParty = false;
                 return;
             }
             if (g_go == Go::Connecting && menu == g_table) {
@@ -625,7 +682,7 @@ namespace con::menu
             if (g_go == Go::Leaving && menu == kMainMenu) {
                 g_go = Go::No;
                 pressed(pad, ~0u);
-                net::enter(rdram, getRegU32(ctx, 28));
+                net::enter();
                 const uint32_t cursor = kQuitRow + 20;
                 st32(cursor, (ld32(cursor) & ~127u) | 1u);
                 st32(kMultiRow, kStartNetKey); // syncMain puts the row right when the title screen is back
@@ -633,11 +690,23 @@ namespace con::menu
                 press(pad, accept);
                 return;
             }
+            if (g_toLocal && menu == kMainMenu) {
+                g_toLocal = g_solo = false;
+                g_toPlayers = true;
+                pressed(pad, ~0u);
+                const uint32_t cursor = kQuitRow + 20;
+                st32(cursor, ld32(cursor) & ~127u);
+                menuRun__FP4MenuP3padPi_0x192f38(rdram, ctx, rt);
+                press(pad, accept);
+                return;
+            }
             if (menu == kMainMenu && mainShown() && (pressed(pad) & accept)) {
                 const uint32_t cursor = ld32(kQuitRow + 20) & 127u;
                 g_toPlayers = cursor == 0, g_fromMulti = cursor == 1;
+                if (cursor == 0)
+                    g_solo = true;
                 if (cursor == 1)
-                    g_resume = OnlinePage, g_direct = true;
+                    g_resume = MultiPage, g_direct = true;
                 if (cursor == 5) {
                     pressed(pad, accept);
                     if (g_quit)
@@ -645,17 +714,27 @@ namespace con::menu
                 }
             }
             input(menu, pad);
+            const bool leave = std::exchange(g_leave, false);
             menuRun__FP4MenuP3padPi_0x192f38(rdram, ctx, rt);
+            if (leave)
+                press(pad, ld32(kBackMask));
         }
 
         void menuDraw(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             g_ram = rdram;
-            if (getRegU32(ctx, 6) == kModeMenu) {
-                ctx->pc = getRegU32(ctx, 31); // the frame it is passed through: not drawn
+            const uint32_t menu = getRegU32(ctx, 6);
+            const bool raw = isOptions(menu) && menu != g_table;
+            const bool passed = menu == kModeMenu || (menu == kPlayersMenu && g_solo) || (menu == kMainMenu && (g_toLocal || g_go == Go::Leaving));
+            if (menu == kPlayersMenu)
+                party();
+            if (passed || (raw && g_left)) {
+                ctx->pc = getRegU32(ctx, 31); // the frame it is passed through, or left: not drawn
                 return;
             }
-            syncMain(getRegU32(ctx, 6));
+            if (raw && !g_table)
+                open(menu); // drawn before menuRun saw it: the game's own long list flashed for a frame
+            syncMain(menu);
             menuDraw__FiiP4MenuUiUiP4FontP8_texturei_0x1934a8(rdram, ctx, rt);
         }
 

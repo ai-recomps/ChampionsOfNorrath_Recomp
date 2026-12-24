@@ -74,6 +74,7 @@ namespace con::world
         struct Queued
         {
             const Mesh *mesh = nullptr;
+            std::shared_ptr<bozo::render::Texture> texture; // instead of the mesh's
             std::vector<bozo::render::Vertex> shaded;
             const std::vector<bozo::render::Vertex> *lit = nullptr;
             std::array<float, 16> matrix{};
@@ -304,6 +305,37 @@ namespace con::world
         std::unordered_map<uint32_t, std::unique_ptr<Mesh>> g_meshes;
         // A model's texture, one per .vif: its placements share it (each its own copy, under one key, sent it to the GPU at every draw).
         std::unordered_map<uint32_t, std::shared_ptr<bozo::render::Texture>> g_modelTextures;
+        // Kelethin's far trees are painted in the mist's blue, for a camera that looks down on them. Over the shoulder they
+        // stand level with the huts, blue beside brown: there they get the greens of the pines nearby.
+        std::unordered_map<uint32_t, std::shared_ptr<bozo::render::Texture>> g_mistless; // by .vif, null for the others
+        uint32_t g_clearColour = 0;
+
+        std::shared_ptr<bozo::render::Texture> withoutMist(const bozo::render::Texture &source)
+        {
+            std::array<float, 3> mean{};
+            float count = 0.0f;
+            for (const uint32_t texel : source.rgba)
+                if (texel >> 24 >= 0x40u) {
+                    for (uint32_t k = 0; k < 3; ++k)
+                        mean[k] += float(texel >> (8 * k) & 0xff);
+                    ++count;
+                }
+            for (uint32_t k = 0; k < 3; ++k) {
+                mean[k] /= std::max(count, 1.0f);
+                if (std::fabs(mean[k] - float(g_clearColour >> (8 * k) & 0xff)) > 12.0f)
+                    return nullptr;
+            }
+            constexpr std::array<float, 3> kPine{23.0f, 30.0f, 19.0f};
+            auto out = std::make_shared<bozo::render::Texture>(source);
+            out->key ^= 0x0100000000000000ull;
+            for (uint32_t &texel : out->rgba) {
+                uint32_t rgba = texel & 0xff000000u;
+                for (uint32_t k = 0; k < 3; ++k)
+                    rgba |= uint32_t(std::clamp(kPine[k] + (float(texel >> (8 * k) & 0xff) - mean[k]) * 1.5f, 0.0f, 255.0f)) << (8 * k);
+                texel = rgba;
+            }
+            return out;
+        }
         std::vector<Queued> g_queue;
 
         void followLevel(const uint8_t *rdram)
@@ -314,6 +346,7 @@ namespace con::world
             g_levelName = name;
             g_meshes.clear();
             g_modelTextures.clear();
+            g_mistless.clear();
             g_queue.clear();
             g_level.reset();
             if (g_discImage.empty() || g_levelName.empty())
@@ -688,6 +721,12 @@ namespace con::world
             return;
         Queued queued;
         queued.mesh = slot.get();
+        if (g_clearColour && g_levelName == "kelethin" && con::camera::shoulder()) {
+            const auto [found, added] = g_mistless.try_emplace(vif);
+            if (added)
+                found->second = withoutMist(*slot->texture);
+            queued.texture = found->second;
+        }
         std::memcpy(queued.matrix.data(), rdram + kViewProjection, sizeof(queued.matrix));
         if (slot->normals.size() == slot->vertices.size()) {
             const auto lights = con::lights::forScenery(rdram, getRegU32(ctx, 28), slot->position, slot->lighting);
@@ -739,6 +778,7 @@ namespace con::world
     void endFrame(uint32_t clearColour)
     {
         ++g_frames;
+        g_clearColour = clearColour;
         const bool scene = !g_queue.empty() || !g_water.empty() || con::characters::pending() || con::particles::pending() ||
                            con::shadows::pending() || con::decals::pending();
         // A UI model's frame (the inventory's player): 3D characters only, over a 2D backdrop.
@@ -796,8 +836,11 @@ namespace con::world
                         renderer.draw(material, queued.matrix.data(), vertices.data(), uint32_t(vertices.size()), queued.mesh->texture);
                         continue;
                     }
-                    renderer.draw(queued.mesh->material, queued.matrix.data(), vertices.data(), uint32_t(vertices.size()),
-                                  queued.mesh->texture);
+                    auto material = queued.mesh->material;
+                    if (queued.texture)
+                        material.tex0 = queued.texture->key;
+                    renderer.draw(material, queued.matrix.data(), vertices.data(), uint32_t(vertices.size()),
+                                  queued.texture ? queued.texture : queued.mesh->texture);
                 }
             if (pass == CutOut) {
                 con::decals::submit();
@@ -866,6 +909,7 @@ namespace con::world
         g_level.reset();
         g_meshes.clear();
         g_modelTextures.clear();
+        g_mistless.clear();
         g_queue.clear();
         g_water.clear();
         g_waterTextures.clear();
