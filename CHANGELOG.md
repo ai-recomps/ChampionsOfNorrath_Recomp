@@ -59,7 +59,7 @@ Test release.
 - Loot on the ground stands in a beam of light: white for common, blue for magic, yellow for rare, purple for the game's
   own named items, orange for Legendary.
   Options > Gameplay > Loot Beams turns them off.
-- Your own items, abilities and classes, made in the launcher (Loot and classes, under Play): items join what
+- Your own items, abilities and classes, made in a new program next to the launcher, CoN Editor: items join what
   monsters and chests drop, abilities are changed copies of the game's, and classes stand on the class list with their own
   ability tree. They are kept in a text file, `mods.ini`; the guide is `docs/MODS.md`.
 - The character sheet names the race and class you picked, also for pairs the original game does not have.

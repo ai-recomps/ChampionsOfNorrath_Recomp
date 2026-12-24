@@ -25,7 +25,7 @@ import release_trim
 import con_build
 
 REQUIRED = (
-    'CoN Launcher.exe', 'README.txt', 'CHANGELOG.md', 'recomplauncher.json', 'LICENSES/ChampionsOfNorrath_Recomp/LICENSE',
+    'CoN Launcher.exe', 'CoN Editor.exe', 'README.txt', 'CHANGELOG.md', 'recomplauncher.json', 'LICENSES/ChampionsOfNorrath_Recomp/LICENSE',
     'LICENSES/BozoEngine/LICENSE', 'source/release.ini', 'kit/kit_manifest.json',
     'kit/python/python.exe', 'source/scripts/con_build.py', 'source/BozoEngine/CMakeLists.txt',
     'kit/deps/sdl3-src/CMakeLists.txt', 'kit/deps/imgui-src/imgui.cpp',
@@ -617,8 +617,9 @@ class ReleaseTests(unittest.TestCase):
         for name in make_release.LINUX_REQUIRED:
             file = stage / name
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_bytes(b'\x7fELF launcher' if name == 'con-launcher' else b'version = 0.1.1\n')
-        (stage / 'con-launcher').chmod(0o755)
+            file.write_bytes(b'\x7fELF program' if name in make_release.LINUX_PROGRAMS else b'version = 0.1.1\n')
+        for name in make_release.LINUX_PROGRAMS:
+            (stage / name).chmod(0o755)
         for name, data in extra:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             (stage / name).write_bytes(data)
@@ -655,7 +656,8 @@ class ReleaseTests(unittest.TestCase):
                                   '--keep-zip'], stdout=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(out.returncode, 0, out.stdout)
             self.assertIn('done 0.1.1', out.stdout)
-            self.assertTrue(os.access(install / 'con-launcher', os.X_OK) or sys.platform == 'win32')
+            for name in make_release.LINUX_PROGRAMS:
+                self.assertTrue(os.access(install / name, os.X_OK) or sys.platform == 'win32')
             self.assertEqual((install / 'game/keep.txt').read_bytes(), b'player')
 
     @unittest.skipIf(os.name == 'nt', 'the stand-in launcher is a shell script')

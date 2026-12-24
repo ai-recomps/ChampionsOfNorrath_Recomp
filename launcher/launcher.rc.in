@@ -1,4 +1,4 @@
-// CoN Launcher's resources: its icon (the port's, docs/branding/norrath.ico; GLFW_ICON is the name GLFW gives the
+// CoN Launcher's and CoN Editor's resources: the icon (the port's, docs/branding/norrath.ico; GLFW_ICON is the name GLFW gives the
 // window's class, so the window and the taskbar show it too), the Exo 2 font and its licence (and Cinzel's, when built with it), and version information.
 #include <winver.h>
 
@@ -18,10 +18,10 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "CoN Launcher"
+            VALUE "FileDescription", "@PROGRAM_NAME@"
             VALUE "ProductName", "Champions of Norrath PC port (ChampionsOfNorrath_Recomp)"
-            VALUE "InternalName", "CoN Launcher"
-            VALUE "OriginalFilename", "CoN Launcher.exe"
+            VALUE "InternalName", "@PROGRAM_NAME@"
+            VALUE "OriginalFilename", "@PROGRAM_NAME@.exe"
             VALUE "CompanyName", "ChampionsOfNorrath_Recomp contributors"
             VALUE "FileVersion", "@LAUNCHER_FILE_TEXT@"
             VALUE "ProductVersion", "@LAUNCHER_FILE_TEXT@"

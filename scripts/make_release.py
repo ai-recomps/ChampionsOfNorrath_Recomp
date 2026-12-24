@@ -84,6 +84,8 @@ LINUX_SUFFIX = '-linux.tar.gz'
 RECOMPLAUNCHER_JSON = 'recomplauncher.json'
 RECOMPLAUNCHER_DONE = b'"{install}/game/built_from.ini"'
 LINUX_LAUNCHER = 'con-launcher'
+LINUX_EDITOR = 'con-editor'  # mods.ini's editor, a program of its own
+LINUX_PROGRAMS = (LINUX_LAUNCHER, LINUX_EDITOR)
 VERSION_RE = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$')
 SOURCES_FROM = 'https://github.com/'  # the toolchain's source tarballs (make_build_kit.py's source_url)
 # The launcher's font (launcher/CMakeLists.txt pins the same commit and hash).
@@ -602,14 +604,15 @@ class Release:
              '-DLAUNCHER_VERSION=installed'],
             env=env, logfile=logf)
         run([cmake, '--build', build, '-j', str(self.args.jobs)], env=env, logfile=logf)
-        exe = os.path.join(build, 'CoN Launcher.exe')
-        imports = pe_imports_of(exe, os.path.join(self.source, 'tools'))
-        local = [n for n in imports if os.path.isfile(os.path.join(kbin, n))]
-        if local:
-            raise ReleaseError('the launcher loads %s (it must be static)' % ', '.join(local))
-        shutil.copy2(exe, os.path.join(self.stage, 'CoN Launcher.exe'))
+        for name in ('CoN Launcher.exe', 'CoN Editor.exe'):
+            exe = os.path.join(build, name)
+            imports = pe_imports_of(exe, os.path.join(self.source, 'tools'))
+            local = [n for n in imports if os.path.isfile(os.path.join(kbin, n))]
+            if local:
+                raise ReleaseError('%s loads %s (it must be static)' % (name, ', '.join(local)))
+            shutil.copy2(exe, os.path.join(self.stage, name))
+            log('  %s: %.1f MB, imports %s' % (name, os.path.getsize(exe) / 1e6, ', '.join(sorted(imports))))
         self.launcher_fonts = os.path.join(build, 'fonts')
-        log('  CoN Launcher.exe: %.1f MB, imports %s' % (os.path.getsize(exe) / 1e6, ', '.join(sorted(imports))))
 
     # -- licences and sources
 
@@ -957,7 +960,8 @@ class Release:
 class LinuxRelease(Release):
     """--linux: <name>-linux.tar.gz, the Linux player's download. The same source/ as the zip's, a kit/ with only
     the libraries' sources (deps/: SDL3, Dear ImGui; the compiler, Python and FFmpeg are the system's), the launcher
-    built for Linux (con-launcher), the licences and a README. No GPL binary is redistributed: no sources zip."""
+    and the editor
+    built for Linux (con-launcher, con-editor), the licences and a README. No GPL binary is redistributed: no sources zip."""
 
     def __init__(self, args):
         super().__init__(args)
@@ -1019,18 +1023,19 @@ class LinuxRelease(Release):
              '-DLAUNCHER_FONT_DIR=' + self.font_dir(),
              '-DLAUNCHER_VERSION=' + self.version, '-DLAUNCHER_COMMIT=' + self.commit], logfile=logf)
         run([cmake, '--build', build, '-j', str(self.args.jobs)], logfile=logf)
-        exe = os.path.join(build, LINUX_LAUNCHER)
-        if not os.path.isfile(exe):
-            raise ReleaseError('the launcher build made no %s' % exe)
-        dest = os.path.join(self.stage, LINUX_LAUNCHER)
         strip = shutil.which('strip')
-        if strip:
-            run([strip, '-o', dest, exe], logfile=logf)
-        else:
-            shutil.copy2(exe, dest)
-        os.chmod(dest, 0o755)
-        libs = linked_libraries(dest)
-        log('  %s: %.1f MB, needs %s' % (LINUX_LAUNCHER, os.path.getsize(dest) / 1e6, ', '.join(libs) or '?'))
+        for name in LINUX_PROGRAMS:
+            exe = os.path.join(build, name)
+            if not os.path.isfile(exe):
+                raise ReleaseError('the launcher build made no %s' % exe)
+            dest = os.path.join(self.stage, name)
+            if strip:
+                run([strip, '-o', dest, exe], logfile=logf)
+            else:
+                shutil.copy2(exe, dest)
+            os.chmod(dest, 0o755)
+            libs = linked_libraries(dest)
+            log('  %s: %.1f MB, needs %s' % (name, os.path.getsize(dest) / 1e6, ', '.join(libs) or '?'))
 
     def step_licenses(self):
         lic = os.path.join(self.stage, 'LICENSES')
@@ -1076,7 +1081,7 @@ class LinuxRelease(Release):
 
     def step_tar(self):
         problems = audit_tree(self.stage, allow_pe=True)
-        problems = [p for p in problems if not p.startswith(LINUX_LAUNCHER + ':')]
+        problems = [p for p in problems if not p.startswith(tuple(name + ':' for name in LINUX_PROGRAMS))]
         if problems:
             raise ReleaseError('the release folder holds what looks like game data:\n  ' + '\n  '.join(problems[:20]))
         t = time.time()
@@ -1218,7 +1223,7 @@ def verify_zip(path, top=TOP):
                 problems.append('%s: an ELF file' % n)
             if len(head) >= 0x8006 and head[0x8001:0x8006] == b'CD001':
                 problems.append('%s: an ISO9660 volume' % n)
-        for need in ('CoN Launcher.exe', 'README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_JSON, 'LICENSES/ChampionsOfNorrath_Recomp/LICENSE',
+        for need in ('CoN Launcher.exe', 'CoN Editor.exe', 'README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_JSON, 'LICENSES/ChampionsOfNorrath_Recomp/LICENSE',
                      'LICENSES/BozoEngine/LICENSE', 'source/release.ini', 'kit/kit_manifest.json',
                      'kit/python/python.exe', 'source/scripts/con_build.py', 'source/BozoEngine/CMakeLists.txt',
                      'kit/deps/sdl3-src/CMakeLists.txt', 'kit/deps/imgui-src/imgui.cpp'):
@@ -1233,7 +1238,7 @@ LINUX_PYTHON3 = '''#!/bin/sh
 exec python3 "$@"
 '''
 
-LINUX_REQUIRED = (LINUX_LAUNCHER, 'README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_JSON, 'kit/python3',
+LINUX_REQUIRED = LINUX_PROGRAMS + ('README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_JSON, 'kit/python3',
                   'LICENSES/ChampionsOfNorrath_Recomp/LICENSE',
                   'LICENSES/BozoEngine/LICENSE', 'source/release.ini', 'kit/kit_manifest.json',
                   'source/scripts/con_build.py', 'source/BozoEngine/CMakeLists.txt', 'kit/deps/sdl3-src/CMakeLists.txt',
@@ -1242,7 +1247,7 @@ LINUX_REQUIRED = (LINUX_LAUNCHER, 'README.txt', 'CHANGELOG.md', RECOMPLAUNCHER_J
 
 def verify_tar(path, top=TOP):
     """The Linux release audited as verify_zip audits the zip: one top folder, only files and folders, no game file,
-    no ELF but the launcher, the files a Linux release must have."""
+    no ELF but the launcher and the editor, the files a Linux release must have."""
     problems = []
     with tarfile.open(path) as tf:
         members = tf.getmembers()
@@ -1268,7 +1273,7 @@ def verify_tar(path, top=TOP):
             if game_name(rel) or (rel.lower().endswith(GAME_EXTENSIONS) and not allowed_extension(rel)):
                 problems.append('%s: named like a file of the game' % n)
             head = tf.extractfile(m).read(0x8006)
-            if head[:4] == b'\x7fELF' and rel != LINUX_LAUNCHER:
+            if head[:4] == b'\x7fELF' and rel not in LINUX_PROGRAMS:
                 problems.append('%s: an ELF file' % n)
             if len(head) >= 0x8006 and head[0x8001:0x8006] == b'CD001':
                 problems.append('%s: an ISO9660 volume' % n)
@@ -1331,7 +1336,7 @@ Your saves and settings
   %APPDATA%\\CoN_Recomp (the launcher's Maintenance tab opens it). They stay when you update.
 
 Your own items, abilities and classes
-  "Loot and classes" in the launcher makes them. The full guide (on the web):
+  "CoN Editor.exe", next to the launcher, makes them. The full guide (on the web):
   https://github.com/{repo}/blob/HEAD/docs/MODS.md
 
 Updates
@@ -1383,7 +1388,7 @@ Vos sauvegardes et réglages
   %APPDATA%\\CoN_Recomp (l'onglet Maintenance du lanceur l'ouvre). Ils restent lors d'une mise à jour.
 
 Vos propres objets, capacités et classes
-  Le bouton « Loot and classes » du lanceur sert à les créer. Le guide complet (en ligne, en anglais) :
+  Le programme « CoN Editor.exe » (en anglais), à côté du lanceur, sert à les créer. Le guide complet (en ligne) :
   https://github.com/{repo}/blob/HEAD/docs/MODS.md
 
 Mises à jour
@@ -1460,7 +1465,7 @@ Your saves and settings
   ~/.local/share/con_recomp (the launcher's Maintenance tab opens it). They stay when you update.
 
 Your own items, abilities and classes
-  "Loot and classes" in the launcher makes them. The full guide (on the web):
+  con-editor, next to the launcher, makes them. The full guide (on the web):
   https://github.com/{repo}/blob/HEAD/docs/MODS.md
 
 Updates

@@ -196,7 +196,7 @@ Shading, Surface Relief and Sharpness, next to anti-aliasing, texture detail and
 
 ## Your own items, abilities and classes
 
-Loot and classes in the launcher adds your own items, abilities and classes, and sets how often Legendary loot drops. It
+CoN Editor (`con-editor` on Linux), next to the launcher, adds your own items, abilities and classes, and sets how often Legendary loot drops. It
 edits `mods.ini`, next to the saves: [docs/MODS.md](docs/MODS.md). Loot on the
 ground stands in a beam of light in the colour of its rarity (Options > Gameplay > Loot Beams).
 
@@ -293,7 +293,7 @@ For a shorter run, pass `--levels gnomehub islcaves_rondo elfhub hate3` to `leve
 | `runtime/` | The game's overrides, native graphics list, VU0 programs, sound wiring, texture decoder, native 2D and world drawing |
 | `tests/` | Disc-free tests for texture decoding, water simulation, VU0 bone matrix rounding, gameplay tooling and release tools |
 | `tools/` | Override list and IOP module image generators, the stand-in for the generated code in a build without the disc (`con_functions_stub.py`), the Python texture decoder (`con_tex.py`), the drive client, game-state reader, bot and gameplay routes (`drive/`) |
-| `launcher/` | The CoN Launcher: disc check, build progress, Play and settings |
+| `launcher/` | The CoN Launcher: disc check, build progress, Play and settings. And CoN Editor, for `mods.ini` |
 | `scripts/` | Disc extraction, the remote build, `con_build.py`, the build kit, the release packages and their updates |
 | `game/`, `build/` | Created by the steps above, ignored by git: disc files, generated C++, builds |
 

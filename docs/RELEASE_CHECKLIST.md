@@ -34,7 +34,7 @@ release tools were ported from SoulCaliburIII_Recomp, and only what the pull req
 - [ ] Test a path with spaces/non-ASCII, cancellation/resume, Play and restart, and a disc image on another drive (the
   game folder then keeps a copy of it).
 - [ ] `ChampionsOfNorrath_Recomp-<version>-linux.tar.gz` contains one `ChampionsOfNorrath_Recomp/` folder with
-  `con-launcher` (0755), passes `make_release.py --verify-zip` and its SHA-256 check, and contains no game file.
+  `con-launcher` and `con-editor` (0755), passes `make_release.py --verify-zip` and its SHA-256 check, and contains no game file.
 - [ ] Linux: extract the archive, then build from the USA disc with the system's toolchain and the archive's kit; the
   launcher's selftest drives the build, Play and close.
 

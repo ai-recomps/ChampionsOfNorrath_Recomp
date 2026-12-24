@@ -1,11 +1,11 @@
 # Your own items, abilities and classes
 
-The easy way: **Loot and classes** in the launcher, under Play. It has a page each for items, abilities, classes and
+The easy way: **CoN Editor**, next to the launcher (`CoN Editor.exe`, or `con-editor` on Linux). It has a page each for items, abilities, classes and
 Legendary finds, with lists to pick from, and it says what is wrong before you save. Start the game again afterwards.
 
 Everything is kept in one text file, `mods.ini`, which the game reads when it starts. You can also edit it by hand; the
 rest of this page is about that. The first start writes an example in which every line is switched off with a `#`. When
-the launcher saves over a file written by hand, it keeps the old one as `mods-old.ini`.
+the editor saves over a file written by hand, it keeps the old one as `mods-old.ini`.
 
 | System | Folder |
 |---|---|

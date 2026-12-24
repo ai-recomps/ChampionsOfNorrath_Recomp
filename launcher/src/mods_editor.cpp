@@ -118,10 +118,6 @@ namespace
 
 void ModsEditor::open(const std::string &userFolder)
 {
-    const Tab was = tab;
-    *this = {};
-    tab = was;
-    shown = true;
     folder_ = plat::path(userFolder);
     file_ = parsed(contents(folder_ / "mods.ini"));
     left_ = std::move(file_.errors);
@@ -173,7 +169,7 @@ bool ModsEditor::save()
     std::error_code error;
     failed_ = true;
     fs::create_directories(folder_, error);
-    // A file written by hand has notes or lines this page would lose: that one stays, under another name.
+    // A file written by hand has notes or lines this program would lose: that one stays, under another name.
     std::string kept;
     if (!was.empty() && was != mods::kTemplate && mods::write(parsed(was)) != was) {
         fs::path old = folder_ / "mods-old.ini";
@@ -206,15 +202,12 @@ bool ModsEditor::save()
     return true;
 }
 
-void ModsEditor::leave(bool andQuit)
+void ModsEditor::close()
 {
-    quitAfter_ = andQuit;
     if (changed())
         ask_ = true;
-    else {
-        shown = false;
-        quit = andQuit;
-    }
+    else
+        quit = true;
 }
 
 void ModsEditor::add()
@@ -605,9 +598,6 @@ void ModsEditor::draw(float width, float height)
     const bool change = changed();
     if (ui::button("Save", ImVec2(S(130), S(48)), ui::Kind::Primary, change && wrong.empty()))
         save();
-    ImGui::SameLine(0, S(12));
-    if (ui::button("Back", ImVec2(S(110), S(48))))
-        leave(false);
     ImGui::SameLine(0, S(16));
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + S(12));
     ImGui::BeginGroup();
@@ -634,10 +624,7 @@ void ModsEditor::draw(float width, float height)
         ui::text("Save your changes?", 26, ui::color::ink);
         const auto done = [&](bool left) {
             ImGui::CloseCurrentPopup();
-            if (left) {
-                shown = false;
-                quit = quitAfter_;
-            }
+            quit = left;
         };
         if (ui::button("Save", ImVec2(S(130), S(48)), ui::Kind::Primary, wrong.empty()))
             done(save());

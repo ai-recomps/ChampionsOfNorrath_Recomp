@@ -463,7 +463,7 @@ namespace con::mods
             const int32_t n = int32_t(value * 10.0 + 0.5);
             return std::to_string(n / 10) + (n % 10 ? "." + std::to_string(n % 10) : "");
         };
-        std::string out = "# Your own loot, abilities and classes, saved by the launcher (Loot and classes). The guide: docs/MODS.md.\n"
+        std::string out = "# Your own loot, abilities and classes, saved by CoN Editor. The guide: docs/MODS.md.\n"
                           "\n[legendary]\nchance = " + tenths(file.legendaryChance) + "\npower = " + std::to_string(file.legendaryPower) + "\n";
         const auto line = [&](std::string_view key, const std::string &value) {
             if (!value.empty())
@@ -510,7 +510,7 @@ namespace con::mods
     inline constexpr std::string_view kTemplate = R"(# Your own loot, abilities and classes for Champions of Norrath.
 # Take the # off the lines of an example to use it, or write your own below. Start the game again after a change.
 # A line the game cannot use is left out; why is in the game's log. Everyone in an online game needs the same file.
-# The launcher edits this file too: Loot and classes. Saving there leaves these notes out.
+# CoN Editor, next to the launcher, edits this file too. Saving there leaves these notes out.
 # The full guide, with every attribute and ability name: docs/MODS.md on the project's page.
 
 # --- Legendary weapons and armor, orange: the game's own, now and then found with four strong attributes ---

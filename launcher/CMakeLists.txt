@@ -11,6 +11,9 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 # writer (the selftest's screenshots). On Windows a static GUI-subsystem exe that needs no DLL; on Linux libstdc++ and
 # libgcc linked in, libcurl loaded when the update check runs.
 #
+# CoN Editor.exe (con-editor) beside it edits the player's own items, abilities and classes (mods.ini): the same window
+# and look, src/editor_main.cpp instead of the launcher.
+#
 #   cmake -S launcher -B build/launcher -G Ninja -DCMAKE_BUILD_TYPE=Release
 #   cmake --build build/launcher        -> build/launcher/CoN Launcher.exe, or build/launcher/con-launcher
 #
@@ -142,7 +145,10 @@ list(JOIN LAUNCHER_VERSION_NUMBERS "," LAUNCHER_FILEVERSION)
 
 set(LAUNCHER_EXO2 "${_font_dir}/exo2.ttf")
 set(LAUNCHER_OFL "${_font_dir}/OFL.txt")
-set(LAUNCHER_SOURCES src/main.cpp src/mods_editor.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
+# The order decides the file: the launcher stays the same one in a release that does not change its code.
+set(LAUNCHER_SOURCES src/main.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
+    "${LAUNCHER_BOZO_DIR}/runtime/render/png_write.cpp")
+set(EDITOR_SOURCES src/editor_main.cpp src/mods_editor.cpp src/ui.cpp src/window.cpp src/config.cpp
     "${LAUNCHER_BOZO_DIR}/runtime/render/png_write.cpp")
 
 if(WIN32)
@@ -152,22 +158,31 @@ if(WIN32)
     if(LAUNCHER_CINZEL)
         set(LAUNCHER_CINZEL_RC "CINZEL RCDATA \"${LAUNCHER_CINZEL}\"\nOFL_CINZEL RCDATA \"${LAUNCHER_CINZEL_OFL}\"")
     endif()
+    set(PROGRAM_NAME "CoN Launcher")
     configure_file(launcher.rc.in "${CMAKE_BINARY_DIR}/launcher.rc" @ONLY)
-    set_source_files_properties("${CMAKE_BINARY_DIR}/launcher.rc" PROPERTIES OBJECT_DEPENDS "${_icon};${LAUNCHER_EXO2};${LAUNCHER_CINZEL};${LAUNCHER_MANIFEST}")
+    set(PROGRAM_NAME "CoN Editor")
+    configure_file(launcher.rc.in "${CMAKE_BINARY_DIR}/editor.rc" @ONLY)
+    set_source_files_properties("${CMAKE_BINARY_DIR}/launcher.rc" "${CMAKE_BINARY_DIR}/editor.rc" PROPERTIES OBJECT_DEPENDS "${_icon};${LAUNCHER_EXO2};${LAUNCHER_CINZEL};${LAUNCHER_MANIFEST}")
     enable_language(RC)
 
     add_executable(con_launcher WIN32 ${LAUNCHER_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/launcher.rc")
     set_target_properties(con_launcher PROPERTIES OUTPUT_NAME "CoN Launcher")
+    add_executable(con_editor WIN32 ${EDITOR_SOURCES} src/platform_win.cpp "${CMAKE_BINARY_DIR}/editor.rc")
+    set_target_properties(con_editor PROPERTIES OUTPUT_NAME "CoN Editor")
+    target_link_libraries(con_editor PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp)
     target_link_libraries(con_launcher PRIVATE launcher_imgui comdlg32 shell32 ole32 winhttp)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         # No DLL besides Windows' own: libc++, libunwind (llvm-mingw) or libstdc++, libgcc, winpthread linked in; no debug information.
         # No link time in it: the same code gives the same file.
         target_link_options(con_launcher PRIVATE -static -s -Wl,--no-insert-timestamp)
+        target_link_options(con_editor PRIVATE -static -s -Wl,--no-insert-timestamp)
     endif()
 else()
     # The font and its licence assembled into the executable (.incbin), read back by plat::resource.
     add_executable(con_launcher ${LAUNCHER_SOURCES} src/platform_linux.cpp)
     set_target_properties(con_launcher PROPERTIES OUTPUT_NAME "con-launcher")
+    add_executable(con_editor ${EDITOR_SOURCES} src/platform_linux.cpp)
+    set_target_properties(con_editor PROPERTIES OUTPUT_NAME "con-editor")
     set(_icon_rgba "${CMAKE_CURRENT_SOURCE_DIR}/../docs/branding/norrath_icon_128.rgba")
     set(_linux_defs "LAUNCHER_EXO2_FILE=\"${LAUNCHER_EXO2}\";LAUNCHER_OFL_FILE=\"${LAUNCHER_OFL}\";LAUNCHER_ICON_FILE=\"${_icon_rgba}\"")
     if(LAUNCHER_CINZEL)
@@ -179,9 +194,12 @@ else()
     find_package(Threads REQUIRED)
     target_link_libraries(con_launcher PRIVATE launcher_imgui Threads::Threads ${CMAKE_DL_LIBS})
     target_link_options(con_launcher PRIVATE -static-libstdc++ -static-libgcc -s)
+    target_link_libraries(con_editor PRIVATE launcher_imgui Threads::Threads ${CMAKE_DL_LIBS})
+    target_link_options(con_editor PRIVATE -static-libstdc++ -static-libgcc -s)
 endif()
+target_include_directories(con_launcher PRIVATE "${LAUNCHER_BOZO_DIR}/runtime/include")
 # ../runtime: con_mods_file.h alone, the game's reader of mods.ini.
-target_include_directories(con_launcher PRIVATE "${LAUNCHER_BOZO_DIR}/runtime/include" "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
+target_include_directories(con_editor PRIVATE "${LAUNCHER_BOZO_DIR}/runtime/include" "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
 target_compile_definitions(con_launcher PRIVATE CON_VERSION="${LAUNCHER_VERSION}" CON_COMMIT="${LAUNCHER_COMMIT}")
 
 # The update check's version order and release choice, without a display or the network (src/update_order.h).
