@@ -55,7 +55,7 @@ namespace con::world
 
         struct Mesh
         {
-            std::vector<bozo::render::Vertex> vertices;
+            const std::shared_ptr<bozo::render::KeptMesh> kept = std::make_shared<bozo::render::KeptMesh>(); // filled before its first draw
             std::shared_ptr<const bozo::render::Texture> texture;
             bozo::render::Material material;
             std::array<int32_t, 3> translation{};
@@ -64,10 +64,9 @@ namespace con::world
             std::array<float, 3> position{};
             uint32_t lighting = 0;
             bool environment = false;
-            std::vector<std::array<float, 3>> local, stored;
-            std::array<float, 3> low{}, high{}; // of local
+            std::array<float, 3> low{}, high{}; // of kept->places
             std::array<float, 3> boxLow{}, boxHigh{}; // of vertices
-            std::vector<bozo::render::Vertex> lit;
+            std::vector<uint32_t> lit; // an environment mesh's colours
             con::lights::ChunkLights litBy;
         };
 
@@ -75,8 +74,7 @@ namespace con::world
         {
             const Mesh *mesh = nullptr;
             std::shared_ptr<bozo::render::Texture> texture; // instead of the mesh's
-            std::vector<bozo::render::Vertex> shaded;
-            const std::vector<bozo::render::Vertex> *lit = nullptr;
+            bozo::render::KeptLight light;
             std::array<float, 16> matrix{};
             std::vector<bozo::render::Vertex> environment;
         };
@@ -103,12 +101,19 @@ namespace con::world
         {
             mesh.boxLow.fill(1e9f);
             mesh.boxHigh.fill(-1e9f);
-            for (const auto &v : mesh.vertices)
+            for (const auto &v : mesh.kept->vertices)
                 for (uint32_t k = 0; k < 3; ++k) {
                     const float at = k == 0 ? v.x : k == 1 ? v.y : v.z;
                     mesh.boxLow[k] = std::min(mesh.boxLow[k], at);
                     mesh.boxHigh[k] = std::max(mesh.boxHigh[k], at);
                 }
+            // A mesh within its texture sheet does not repeat it: smoothing would mix the sheet's opposite edge into its own,
+            // and where that edge is clear the alpha test cut a slot (under Kelethin's roofs).
+            const auto within = [&](float bozo::render::Vertex::*c) {
+                return std::all_of(mesh.kept->vertices.begin(), mesh.kept->vertices.end(), [c](const auto &v) { return v.*c >= 0.0f && v.*c <= 1.0f; });
+            };
+            mesh.material.clampU = within(&bozo::render::Vertex::u);
+            mesh.material.clampV = within(&bozo::render::Vertex::v);
         }
 
         void place(const Chunk &c, int16_t x, int16_t y, int16_t z, bozo::render::Vertex &out)
@@ -411,17 +416,17 @@ namespace con::world
                 const float a = code & 1 ? -n[0] : n[0], b = code & 2 ? -n[1] : n[1];
                 return {(code & 4 ? b : a) * k, (code & 4 ? a : b) * k, n[2] * k};
             };
-            Normals normals{turn, mesh->environment ? &mesh->normals : nullptr, &mesh->local, &mesh->stored};
+            Normals normals{turn, mesh->environment ? &mesh->normals : nullptr, &mesh->kept->places, &mesh->kept->normals};
             decodePacket(rdram, [&](int16_t x, int16_t y, int16_t z, bozo::render::Vertex &v) { place(chunk, x, y, z, v); }, data, data + guest<uint32_t>(rdram, record + 4) * 16, float(source->width),
-                         float(source->height), mesh->vertices, normals);
+                         float(source->height), mesh->kept->vertices, normals);
             measure(*mesh);
-            if (mesh->normals.size() != mesh->vertices.size())
+            if (mesh->normals.size() != mesh->kept->vertices.size())
                 mesh->environment = false;
-            for (auto &p : mesh->local)
+            for (auto &p : mesh->kept->places)
                 p = {(p[0] + float(chunk.tx)) / 16.0f, (p[1] + float(chunk.ty)) / 16.0f, (p[2] + float(chunk.tz)) / 16.0f};
-            if (!mesh->local.empty()) {
-                mesh->low = mesh->high = mesh->local.front();
-                for (const auto &p : mesh->local)
+            if (!mesh->kept->places.empty()) {
+                mesh->low = mesh->high = mesh->kept->places.front();
+                for (const auto &p : mesh->kept->places)
                     for (uint32_t k = 0; k < 3; ++k) {
                         mesh->low[k] = std::min(mesh->low[k], p[k]);
                         mesh->high[k] = std::max(mesh->high[k], p[k]);
@@ -481,7 +486,7 @@ namespace con::world
                                      ? float(guest<uint32_t>(rdram, gp + uint32_t(kTick)) & 0x3ffu) * 0.25f
                                      : 0.0f;
             const float texelU = 1.0f / float(g_environment->width), texelV = 1.0f / float(g_environment->height);
-            std::vector<bozo::render::Vertex> out = mesh.vertices;
+            std::vector<bozo::render::Vertex> out = mesh.kept->vertices;
             for (size_t i = 0; i < out.size(); ++i) {
                 auto &v = out[i];
                 const auto &n = mesh.normals[i];
@@ -617,23 +622,16 @@ namespace con::world
         Queued queued;
         queued.mesh = slot.get();
         std::memcpy(queued.matrix.data(), rdram + kViewProjection, sizeof(queued.matrix));
-        if (slot->local.size() == slot->vertices.size()) {
-            const auto lights = con::lights::within(con::lights::forChunk(rdram, getRegU32(ctx, 28), record), slot->low, slot->high);
-            if (slot->lit.empty() || !(lights == slot->litBy)) {
-                static std::vector<uint32_t> colours;
-                con::lights::shade(lights, slot->local, slot->stored, colours);
-                slot->litBy = lights;
-                if (slot->lit.empty())
-                    slot->lit = slot->vertices;
-                for (size_t i = 0; i < slot->lit.size(); ++i)
-                    slot->lit[i].rgba = colours[i];
-            }
-            queued.lit = &slot->lit;
-        }
+        const auto lights = con::lights::within(con::lights::forChunk(rdram, getRegU32(ctx, 28), record), slot->low, slot->high);
+        queued.light = con::lights::kept(lights);
         if (slot->environment && environmentTexture(rdram, getRegU32(ctx, 28))) {
+            if (slot->lit.empty() || !(lights == slot->litBy)) {
+                con::lights::shade(lights, slot->kept->places, slot->kept->normals, slot->lit);
+                slot->litBy = lights;
+            }
             queued.environment = environmentVertices(rdram, getRegU32(ctx, 28), *slot, queued.matrix);
-            for (size_t i = 0; queued.lit && i < queued.lit->size() && i < queued.environment.size(); ++i)
-                queued.environment[i].rgba = (*queued.lit)[i].rgba;
+            for (size_t i = 0; i < slot->lit.size() && i < queued.environment.size(); ++i)
+                queued.environment[i].rgba = slot->lit[i];
         }
         g_queue.push_back(std::move(queued));
     }
@@ -713,7 +711,7 @@ namespace con::world
             for (int32_t i = 0; i < meshes && i < 64; ++i)
                 if (!(hidden >> i & 1))
                     decodeModelMesh(rdram, place, meshAt(i), meshAt(i + 1), float(texture->width), float(texture->height),
-                                    mesh->vertices, {turn, &mesh->normals});
+                                    mesh->kept->vertices, {turn, &mesh->kept->normals});
             measure(*mesh);
             slot = std::move(mesh);
         }
@@ -728,23 +726,7 @@ namespace con::world
             queued.texture = found->second;
         }
         std::memcpy(queued.matrix.data(), rdram + kViewProjection, sizeof(queued.matrix));
-        if (slot->normals.size() == slot->vertices.size()) {
-            const auto lights = con::lights::forScenery(rdram, getRegU32(ctx, 28), slot->position, slot->lighting);
-            const auto &m = queued.matrix;
-            std::array<float, 3> scale{};
-            for (uint32_t k = 0; k < 3; ++k) {
-                const float l = std::sqrt(m[k] * m[k] + m[4 + k] * m[4 + k] + m[8 + k] * m[8 + k]);
-                scale[k] = l > 0.0f ? 0.99f / l : 0.0f;
-            }
-            queued.shaded = slot->vertices;
-            for (size_t i = 0; i < queued.shaded.size(); ++i) {
-                const auto &n = slot->normals[i];
-                std::array<float, 3> camera{};
-                for (uint32_t k = 0; k < 3; ++k)
-                    camera[k] = (m[k] * n[0] + m[4 + k] * n[1] + m[8 + k] * n[2]) * scale[k];
-                queued.shaded[i].rgba = con::lights::shade(lights, camera);
-            }
-        }
+        queued.light = con::lights::kept(con::lights::forScenery(rdram, getRegU32(ctx, 28), slot->position, slot->lighting), queued.matrix);
         g_queue.push_back(std::move(queued));
     }
 
@@ -760,7 +742,7 @@ namespace con::world
                        std::max(from[k], from[k] + delta[k]) >= mesh->boxLow[k];
             if (!near)
                 continue;
-            const auto &v = mesh->vertices;
+            const auto &v = mesh->kept->vertices;
             for (size_t i = 0; i + 2 < v.size(); i += 3)
                 free = std::min(free, con::camera::freeBefore(from, delta, {v[i].x, v[i].y, v[i].z}, {v[i + 1].x, v[i + 1].y, v[i + 1].z},
                                                               {v[i + 2].x, v[i + 2].y, v[i + 2].z}));
@@ -821,10 +803,9 @@ namespace con::world
         enum { Solid, CutOut, Late };
         for (const int pass : {Solid, CutOut, Late}) {
             for (const Queued &queued : g_queue)
-                if ((queued.mesh->late ? Late : solid(*queued.mesh) ? Solid : CutOut) == pass && !queued.mesh->vertices.empty()) {
-                    if (!solid(*queued.mesh) && con::camera::fillsMiddle(con::camera::closeCover(queued.matrix, queued.mesh->vertices)))
+                if ((queued.mesh->late ? Late : solid(*queued.mesh) ? Solid : CutOut) == pass && !queued.mesh->kept->vertices.empty()) {
+                    if (!solid(*queued.mesh) && con::camera::fillsMiddle(con::camera::closeCover(queued.matrix, queued.mesh->kept->vertices, queued.mesh->boxLow, queued.mesh->boxHigh)))
                         continue;
-                    const auto &vertices = queued.lit ? *queued.lit : queued.shaded.empty() ? queued.mesh->vertices : queued.shaded;
                     if (!queued.environment.empty() && g_environment) {
                         bozo::render::Material environment;
                         environment.tex0 = g_environment->key;
@@ -833,14 +814,14 @@ namespace con::world
                                       g_environment);
                         auto material = queued.mesh->material;
                         material.blend = bozo::render::Material::Blend::DestinationBySource;
-                        renderer.draw(material, queued.matrix.data(), vertices.data(), uint32_t(vertices.size()), queued.mesh->texture);
+                        renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, queued.light, queued.mesh->texture);
                         continue;
                     }
                     auto material = queued.mesh->material;
                     if (queued.texture)
                         material.tex0 = queued.texture->key;
-                    renderer.draw(material, queued.matrix.data(), vertices.data(), uint32_t(vertices.size()),
-                                  queued.texture ? queued.texture : queued.mesh->texture);
+                    renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, queued.light,
+                                      queued.texture ? queued.texture : queued.mesh->texture);
                 }
             if (pass == CutOut) {
                 con::decals::submit();

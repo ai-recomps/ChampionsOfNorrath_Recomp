@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc30](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc30), a pre-release with Windows, Linux and
-source packages. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc31](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc31), a pre-release with Windows, Linux and
+source packages. rc31 adds a parry, aims at the crosshair over the shoulder, and lets the graphics card draw and light the levels. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -72,7 +72,8 @@ Everything runs native, with no emulated GS, VU or IOP hardware and nothing read
 | Local co-op (multitap) | 🔧 2 to 4 players create their characters side by side, and each pad moves only its own character; checked with scripted pads, not by hand |
 | Online play | 🔧 early: the game's own lockstep netcode over native UDP, through `tools/relay/relay.py` (Host/Join with a room code) or a LAN. Started with Multiplayer > Online Multiplayer on the title screen; not checked over the internet in the latest round |
 | Widescreen | 🔧 16:9, or 16:10, 21:9 or 32:9 (Options > Display > Aspect Ratio), the player HUD at the screen edges. There is no 4:3 mode. Verified in Kelethin in an OpenGL window and across save-state loads. |
-| Over-the-shoulder camera | 🔧 Options > Gameplay > Camera (single player; the classic camera is the default). The right stick looks around, a crosshair shows where bows and aimed spells go. |
+| Over-the-shoulder camera | 🔧 Options > Gameplay > Camera (single player; the classic camera is the default). The right stick looks around, bows and aimed spells go to the crosshair, which hides when there is nothing to shoot. |
+| Parry | 🔧 Not in the original: Block just before a melee blow lands stuns the attacker for a second. Checked with scripted fights, not by hand |
 | Windows build | 🔧 The Windows release (the build kit, the launcher, the zip) is made on Linux with llvm-mingw (Clang, UCRT), CI included; the Python tests also run on Windows. Under Wine, `con-headless.exe` reaches Kelethin with the same memory image as the Linux build and `norrath.exe` plays from start-up into Kelethin at 60 game frames a second. The first real-Windows report (launcher/source rc9, game built from 805c974) black-screened; rc12 includes the BozoEngine 0.7.64 64-bit clang stop fix, not yet confirmed on Windows. |
 
 ✅ works · 🔧 in progress · ⏳ not reached yet
@@ -148,7 +149,7 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc30, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc31, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 

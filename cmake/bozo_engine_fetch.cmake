@@ -19,8 +19,9 @@ set(bozo_engine_tree "${bozo_engine_root}/BozoEngine")
 # far) it came round to the nearest, over everything; and anti-aliasing, texture smoothing and upscaled textures are on
 # until the player says otherwise, and the upscaled copies get a fine grain where the texture has any; and a save replaces the
 # old one only when the game closes the file, all of it written (it was written over in place, 16 KB at a time), and a write
-# the disk refuses is an error to the game, the old save kept. The tag in .release makes a tree unpacked without them be unpacked again.
-set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-11")
+# the disk refuses is an error to the game, the old save kept; and the level's meshes stay on the GPU and are lit there
+# (Renderer::drawKept). The tag in .release makes a tree unpacked without them be unpacked again.
+set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-12")
 function(bozo_engine_fix file old new)
     file(READ "${file}" text)
     string(FIND "${text}" "${old}" at)
@@ -439,6 +440,262 @@ if(NOT bozo_engine_have STREQUAL bozo_engine_want)
         "\n"
         "        std::string resolve(McState &state,int port,const std::string &path) {\n")
     bozo_engine_fix("${bozo_engine_src}/libs/mc.cpp" "${mc_sync_old}" "${mc_sync_new}")
+    # Meshes the GPU keeps (Renderer::drawKept): sent once, and lit in the vertex shader from the game's lights.
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/render/renderer.h" [==[
+    struct FrameDraws
+]==] [==[
+    // A mesh the GPU keeps: sent the first time it is drawn, given up when its last owner is. Not changed once drawn.
+    struct KeptMesh
+    {
+        std::vector<Vertex> vertices;
+        std::vector<std::array<float, 3>> normals, places; // one per vertex, or none: what KeptLight reads
+    };
+
+    // The light on a kept mesh, colours 0..255, worked out per vertex on the GPU.
+    struct KeptLight
+    {
+        enum Kind : int
+        {
+            Own,    // the vertices' own colours
+            Facing, // base + the four colours by how far the normal faces directions `at`
+            Near,   // base + the four colours by distance from `at` to the vertex's place: `at`'s fourth is the squared reach
+        } kind = Own;
+        float base[4] = {}, at[4][4] = {}, colour[4][4] = {}, falloff[4] = {}, floor[4] = {1, 1, 1, 1};
+    };
+
+    struct FrameDraws
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/render/renderer.h" [==[
+        void continueFrame(const Screen &screen);
+]==] [==[
+        void drawKept(const Material &material, const float matrix[16], std::shared_ptr<const KeptMesh> mesh, const KeptLight &light,
+                      std::shared_ptr<const Texture> texture);
+        void continueFrame(const Screen &screen);
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/render/renderer.h" [==[
+            std::shared_ptr<const Texture> texture;
+        };
+]==] [==[
+            std::shared_ptr<const Texture> texture;
+            std::shared_ptr<const KeptMesh> kept; // drawKept's: first and count are in it, not in the frame's vertices
+            KeptLight light;
+        };
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/renderer.cpp" [==[
+            if (batch.first + static_cast<size_t>(batch.count) <= frame.vertices.size())
+]==] [==[
+            if (batch.kept)
+            {
+                h = hash::xxh64(&batch.light, sizeof(batch.light), h);
+                h = hash::xxh64(batch.kept->vertices.data(), batch.count * sizeof(Vertex), h);
+            }
+            else if (batch.first + static_cast<size_t>(batch.count) <= frame.vertices.size())
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/renderer.cpp" [==[
+    void Renderer::continueFrame(const Screen &screen)
+]==] [==[
+    void Renderer::drawKept(const Material &material, const float matrix[16], std::shared_ptr<const KeptMesh> mesh, const KeptLight &light,
+                            std::shared_ptr<const Texture> texture)
+    {
+        if (!mesh || mesh->vertices.empty())
+            return;
+        // What reads a batch's vertices on the CPU reads the frame's.
+        if (material.gsBlend || material.lines || material.imageProcessing || material.target ||
+            material.destinationAlpha != Material::DestinationAlpha::Off)
+            throw std::invalid_argument("a kept mesh takes a plain material");
+        Batch batch;
+        batch.material = material;
+        std::memcpy(batch.matrix, matrix, sizeof(batch.matrix));
+        batch.texture = std::move(texture);
+        batch.count = static_cast<uint32_t>(mesh->vertices.size());
+        batch.kept = std::move(mesh);
+        batch.light = light;
+        std::memcpy(batch.clip, m_clip, sizeof(batch.clip));
+        batch.group = m_streamDraws ? m_group : 0u;
+        m_building.batches.push_back(std::move(batch));
+    }
+
+    void Renderer::continueFrame(const Screen &screen)
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+layout(location = 4) in float aQ;
+uniform int uUseQ;
+]==] [==[
+layout(location = 4) in float aQ;
+layout(location = 5) in vec3 aNormal;
+layout(location = 6) in vec3 aPlace;
+uniform int uLight; // KeptLight
+uniform vec4 uLightBase;
+uniform vec4 uLightAt[4];
+uniform vec4 uLightColour[4];
+uniform vec4 uLightFalloff;
+uniform vec4 uLightFloor;
+vec4 lightColour()
+{
+    if (uLight == 0)
+        return aCol;
+    if (uLight == 1)
+    {
+        vec3 sum = uLightBase.rgb;
+        for (int i = 0; i < 4; ++i)
+            sum += max(dot(uLightAt[i].xyz, aNormal), 0.0) * uLightColour[i].rgb;
+        return vec4(floor(clamp(sum, 0.0, 255.0)), 128.0) / 255.0;
+    }
+    vec4 amount = vec4(0.0), facing = vec4(0.0);
+    bool lit = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        vec3 to = uLightAt[i].xyz - aPlace;
+        float away = dot(to, to);
+        amount[i] = max((away - uLightAt[i].w) * uLightFalloff[i], 0.0);
+        facing[i] = away > 0.0 ? dot(to, aNormal) * 255.0 / (sqrt(away) * 32768.0) : 0.0;
+        lit = lit || (uLightFloor[i] < 1.0 && away < uLightAt[i].w);
+    }
+    if (lit)
+        amount *= min(max(facing, uLightFloor), 1.0);
+    amount = min(amount, 1.0);
+    vec4 sum = uLightBase;
+    for (int i = 0; i < 4; ++i)
+        sum += amount[i] * uLightColour[i];
+    // As the chunk's vertex program packs it: rounded, held to 255, and below 0 black where lit, wrapped where not.
+    ivec4 c = min(ivec4(sum + mix(vec4(0.5), vec4(-0.5), lessThan(sum, vec4(0.0)))), ivec4(255));
+    for (int k = 0; k < 4; ++k)
+        if (c[k] < 0)
+            c[k] = lit ? 0 : (c[k] * 2) & 255;
+    return vec4(c) / 255.0;
+}
+uniform int uUseQ;
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+    vCol = aCol;
+    vFog = aFog;
+    vColScreen = aCol;
+]==] [==[
+    vCol = lightColour();
+    vFog = aFog;
+    vColScreen = vCol;
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+        gl::GLuint vao = 0, vbo = 0;
+        size_t vboBytes = 0;
+]==] [==[
+        gl::GLuint vao = 0, vbo = 0;
+        size_t vboBytes = 0;
+        gl::GLint locLight = -1, locLightBase = -1, locLightAt = -1, locLightColour = -1, locLightFalloff = -1, locLightFloor = -1;
+        struct Kept
+        {
+            std::weak_ptr<const KeptMesh> mesh;
+            gl::GLuint vao = 0, vbo = 0;
+        };
+        std::unordered_map<const KeptMesh *, Kept> kept;
+
+        static void drop(Kept &k)
+        {
+            const gl::Api &g = gl::api();
+            if (k.vao)
+                g.DeleteVertexArrays(1, &k.vao);
+            if (k.vbo)
+                g.DeleteBuffers(1, &k.vbo);
+            k = Kept{};
+        }
+
+        // The kept meshes no one owns any more.
+        void sweepKept()
+        {
+            std::erase_if(kept, [](auto &entry) {
+                if (!entry.second.mesh.expired())
+                    return false;
+                drop(entry.second);
+                return true;
+            });
+        }
+
+        // Binds a kept mesh's vertex array, its vertices sent the first time.
+        void bindKept(const std::shared_ptr<const KeptMesh> &mesh)
+        {
+            const gl::Api &g = gl::api();
+            Kept &k = kept[mesh.get()];
+            if (k.vao && !k.mesh.expired())
+                return g.BindVertexArray(k.vao);
+            drop(k); // (another mesh's, given up, that had this address)
+            k.mesh = mesh;
+            const size_t count = mesh->vertices.size(), first = count * sizeof(Vertex), each = count * sizeof(mesh->normals[0]);
+            g.GenVertexArrays(1, &k.vao);
+            g.BindVertexArray(k.vao);
+            g.GenBuffers(1, &k.vbo);
+            g.BindBuffer(gl::kArrayBuffer, k.vbo);
+            g.BufferData(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(first + 2u * each), nullptr, 0x88E4); // GL_STATIC_DRAW
+            g.BufferSubData(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(first), mesh->vertices.data());
+            const auto attribute = [&](gl::GLuint index, gl::GLint size, gl::GLenum type, gl::GLboolean normalized, size_t stride, size_t at) {
+                g.VertexAttribPointer(index, size, type, normalized, static_cast<gl::GLsizei>(stride), reinterpret_cast<const void *>(at));
+                g.EnableVertexAttribArray(index);
+            };
+            attribute(0, 3, gl::kFloat, gl::kFalse, sizeof(Vertex), 0);
+            attribute(1, 2, gl::kFloat, gl::kFalse, sizeof(Vertex), 12);
+            attribute(2, 4, gl::kUnsignedByte, gl::kTrue, sizeof(Vertex), 20);
+            attribute(3, 1, gl::kFloat, gl::kFalse, sizeof(Vertex), 24);
+            attribute(4, 1, gl::kFloat, gl::kFalse, sizeof(Vertex), 28);
+            gl::GLuint index = 5;
+            for (const auto *values : {&mesh->normals, &mesh->places})
+            {
+                if (values->size() == count)
+                {
+                    const size_t at = first + (index - 5u) * each;
+                    g.BufferSubData(gl::kArrayBuffer, static_cast<gl::GLintptr>(at), static_cast<gl::GLsizeiptr>(each), values->data());
+                    attribute(index, 3, gl::kFloat, gl::kFalse, sizeof((*values)[0]), at);
+                }
+                ++index;
+            }
+        }
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+            locM = g.GetUniformLocation(shader, "uM");
+]==] [==[
+            locM = g.GetUniformLocation(shader, "uM");
+            locLight = g.GetUniformLocation(shader, "uLight");
+            locLightBase = g.GetUniformLocation(shader, "uLightBase");
+            locLightAt = g.GetUniformLocation(shader, "uLightAt");
+            locLightColour = g.GetUniformLocation(shader, "uLightColour");
+            locLightFalloff = g.GetUniformLocation(shader, "uLightFalloff");
+            locLightFloor = g.GetUniformLocation(shader, "uLightFloor");
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+            for (auto &[copy, c] : sharedCopies)
+                g.DeleteTextures(1, &c.id);
+]==] [==[
+            for (auto &[mesh, k] : kept)
+                drop(k);
+            kept.clear();
+            for (auto &[copy, c] : sharedCopies)
+                g.DeleteTextures(1, &c.id);
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+        const size_t bytes = frame->vertices.size() * sizeof(Vertex);
+]==] [==[
+        if (!gpu.kept.empty())
+            gpu.sweepKept();
+        const size_t bytes = frame->vertices.size() * sizeof(Vertex);
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+            g.Uniform4fv(gpu.locM, 4, matrix);
+]==] [==[
+            g.Uniform4fv(gpu.locM, 4, matrix);
+            g.Uniform1i(gpu.locLight, batch.kept ? static_cast<int>(batch.light.kind) : 0);
+            if (batch.kept)
+            {
+                gpu.bindKept(batch.kept);
+                if (batch.light.kind != KeptLight::Own)
+                {
+                    g.Uniform4fv(gpu.locLightBase, 1, batch.light.base);
+                    g.Uniform4fv(gpu.locLightAt, 4, batch.light.at[0]);
+                    g.Uniform4fv(gpu.locLightColour, 4, batch.light.colour[0]);
+                    g.Uniform4fv(gpu.locLightFalloff, 1, batch.light.falloff);
+                    g.Uniform4fv(gpu.locLightFloor, 1, batch.light.floor);
+                }
+            }
+            else
+                g.BindVertexArray(gpu.vao);
+]==])
     file(WRITE "${bozo_engine_unpack}/${bozo_engine_name}/.release" "${bozo_engine_want}\n")
     file(RENAME "${bozo_engine_unpack}/${bozo_engine_name}" "${bozo_engine_tree}")
     file(REMOVE_RECURSE "${bozo_engine_unpack}")

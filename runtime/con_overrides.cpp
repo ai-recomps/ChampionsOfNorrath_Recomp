@@ -49,6 +49,16 @@ namespace con::net
     void install(bozo::port::Registry &runtime);
 }
 
+namespace con::parry
+{
+    void install(bozo::port::Registry &runtime);
+}
+
+namespace con::feet
+{
+    void install(bozo::port::Registry &runtime);
+}
+
 namespace
 {
     constexpr uint32_t kConEntry = 0x00100008u;
@@ -142,6 +152,8 @@ namespace
         con::widescreen::install(runtime);
         con::menu::install(runtime);
         con::net::install(runtime);
+        con::parry::install(runtime);
+        con::feet::install(runtime);
         runtime.registerFunction(kWaterStep, &waterStep);
         runtime.registerFunction(kSmoothPatch, &smoothPatch);
         runtime.registerFunction(kInitVif, &returnVoid);

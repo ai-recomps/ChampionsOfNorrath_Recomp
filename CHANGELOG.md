@@ -49,6 +49,28 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc31] - 2026-12-24
+
+Test release. Online, everyone needs this version: it does not play together with older ones.
+
+### Added
+- Parry: start blocking within a quarter of a second before a blow lands and the attacker is stunned for a second, with a
+  sound and "Parry!" over it. Blades, claws and fists only: arrows and spells are blocked as before. Let go of Block
+  for a moment between tries.
+
+### Changed
+- Over-the-shoulder camera: the crosshair is the middle of the view, and arrows and spells that fly go to it, up and down too.
+  Bows no longer scatter with this camera. The classic camera shoots as before.
+- Over-the-shoulder camera: no crosshair without a bow with arrows or a spell to aim on one of the two spell buttons.
+- Players walk down stairs with their feet on the steps instead of hovering over them, and the over-the-shoulder camera
+  goes up and down stairs more evenly.
+- The graphics card now lights and draws the levels: in busy outdoor areas the game needs less than half the processor time.
+
+### Fixed
+- The bright dotted line between wall and roof on Kelethin's huts.
+- The highlight behind menu rows and "Pick up" and "Talk to" no longer has a thin stripe through its rounded ends, and window
+  frames no longer have small breaks beside their corners.
+
 ## [0.1.0-rc30] - 2026-12-24
 
 Test release. Online, everyone needs this version: it does not play together with older ones.

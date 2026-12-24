@@ -1,6 +1,8 @@
 // The lights the game's vertex programs apply to models, computed natively from the game's own light state.
 #pragma once
 
+#include "bozo/render/renderer.h"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -54,4 +56,8 @@ namespace con::lights
     // The chunk program's colours for chunk-space positions and their stored normals (length 127).
     void shade(const ChunkLights &lights, const std::vector<Vec3> &positions, const std::vector<Vec3> &normals,
                std::vector<uint32_t> &out);
+    // The same two sums for Renderer::drawKept: a chunk's over its places and stored normals, a model's over its normals in
+    // the world, `matrix` the draw's.
+    bozo::render::KeptLight kept(const ChunkLights &lights);
+    bozo::render::KeptLight kept(const Lights &lights, const std::array<float, 16> &matrix);
 }

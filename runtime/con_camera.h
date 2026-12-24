@@ -28,6 +28,18 @@ namespace con::camera
         const float angle = std::atan2(eye[1] + ahead[1] * along - from[1], eye[0] + ahead[0] * along - from[0]);
         return static_cast<int16_t>(std::lround(angle * (32768.0f / 3.14159265f)));
     }
+    // How far along `delta` it passes the middle of something upright that stands at `at`; 1 when it goes past it.
+    inline float pastUpright(const std::array<float, 3> &from, const std::array<float, 3> &delta, const std::array<float, 3> &at, float radius,
+                             float height)
+    {
+        constexpr float kSlack = 4.0f; // about an arrow's own size
+        const float flat = delta[0] * delta[0] + delta[1] * delta[1], x = at[0] - from[0], y = at[1] - from[1];
+        const float t = flat > 0.0f ? (x * delta[0] + y * delta[1]) / flat : -1.0f;
+        if (t <= 0.0f || t >= 1.0f || std::hypot(x - delta[0] * t, y - delta[1] * t) > radius + kSlack)
+            return 1.0f;
+        const float over = from[2] + delta[2] * t - at[2];
+        return over < -kSlack || over > height + kSlack ? 1.0f : t;
+    }
     // How much of `delta` is free before the triangle, from either side; 1 when it is not in the way.
     inline float freeBefore(const std::array<float, 3> &from, const std::array<float, 3> &delta, const std::array<float, 3> &a,
                             const std::array<float, 3> &b, const std::array<float, 3> &c)
@@ -84,6 +96,17 @@ namespace con::camera
         }
         return covered;
     }
+    // Whether any of a box lies between the eye and `near`: what lies wholly beyond or behind covers nothing.
+    inline bool reaches(const std::array<float, 16> &m, const std::array<float, 3> &low, const std::array<float, 3> &high, float near)
+    {
+        float least = m[15], most = m[15];
+        for (uint32_t k = 0; k < 3; ++k) {
+            const float a = m[4 * k + 3] * low[k], b = m[4 * k + 3] * high[k];
+            least += std::min(a, b);
+            most += std::max(a, b);
+        }
+        return least <= near && most >= 0.0f;
+    }
     // Most of the middle of the picture: the centre and the corners half way out, three of the five.
     inline bool fillsMiddle(uint64_t covered)
     {
@@ -112,9 +135,17 @@ namespace con::camera
         return false;
     }
 
+    // Those of them that show the crosshair by themselves: not the dashing blows, and not the arrows (43 to 47), which need a bow.
+    inline bool shotSkill(int32_t skill)
+    {
+        return aimedSkill(skill) && skill != 34 && skill != 35 && skill != 49 && (skill < 43 || skill > 47);
+    }
+
     void install(bozo::port::Registry &runtime);
     // Where these triangles cover the picture close to the camera, between it and the player: a creature or a palm leaf the
     // camera is in. The leaf is left out when it fills the middle, the creature fades. Only after frame(), and never with the classic camera.
     uint64_t closeCover(const std::array<float, 16> &matrix, const std::vector<bozo::render::Vertex> &vertices);
+    uint64_t closeCover(const std::array<float, 16> &matrix, const std::vector<bozo::render::Vertex> &vertices,
+                        const std::array<float, 3> &low, const std::array<float, 3> &high); // the vertices' box
     void frame(uint8_t *rdram, R5900Context *ctx, Runtime *rt); // the crosshair
 }

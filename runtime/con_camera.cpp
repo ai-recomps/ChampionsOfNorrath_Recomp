@@ -3,6 +3,7 @@
 // the camera looks has the heading 0x4000 - yaw, heading h points along (cos h, sin h); pitch is positive looking down.
 #include "con_camera.h"
 
+#include "con_feet.h"
 #include "con_functions.h"
 #include "con_mods.h"
 #include "con_overlay.h"
@@ -18,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 
 namespace con::camera
@@ -26,6 +28,10 @@ namespace con::camera
     {
         constexpr uint32_t kDoNormalCam = 0x0026d4d0u, kSetViewCenter = 0x0017b740u;
         constexpr uint32_t kCastNewStyle = 0x00196c50u, kFindTarget = 0x001a9710u, kProject = 0x00159920u, kStartDialog = 0x001d2578u;
+        // Shots as they are made: bows' and thrown ones, the skills' arrows, the wizard's shocks, and what most of them are built on.
+        constexpr uint32_t kMissile = 0x001450e8u, kFireArrow = 0x0029db90u, kColdArrow = 0x0029e6a8u, kPoisonArrow = 0x0029ff88u,
+                           kMultiFire = 0x002a12d8u, kExplodeArrow = 0x002a2930u, kShock = 0x0028c670u, kRunShock = 0x0028c910u,
+                           kSparks = 0x0021d2a0u, kProjectile = 0x00153fd0u, kMove = 0x00144cb8u;
 
         constexpr uint32_t kCameraPosition = 0x37ee80u, kViewCenter = 0x37ee90u, kCameraObject = 0x484f50u, kCameraMatrix = 0x37ef00u, kViewMatrix = 0x37ef30u;
         constexpr uint32_t kPlayersAt = 0x408600u, kPlayerSize = 0x5db0u, kPlayerObject = 0x5570u, kLocalPlayers = 0x42a3d8u;
@@ -39,20 +45,38 @@ namespace con::camera
         // Object fields.
         constexpr uint32_t kPosition = 0x10u, kHeading = 0x38u, kCooldown = 0x49eu, kMount = 0x530u,
                            kFree = 0x578u; // 0 in an attack
+        constexpr uint32_t kFlags = 0x0cu, kRadius = 0x1cu, kHeight = 0x20u, kMethods = 0x48u, kCanHit = 0xa0u; // the last in kMethods
+        constexpr uint32_t kCreature = 0x20u, kNotThere = 0x0du;
         // Player fields.
-        constexpr uint32_t kSkill = 0x20u, kWeapon = 0x5c1eu;
+        constexpr uint32_t kSkill = 0x20u, kWeapon = 0x5c1eu, kItems = 0x148u, kSpells = 0x55d8u, kSpellSize = 0x68u,
+                           kSpellChosen = 0x5c1cu; // two, a button each
+        constexpr int8_t kSpellCount = 15;
+        // Shots: where their speed is.
+        constexpr uint32_t kArrowSpeed = 0x54u, kShockSpeed = 0x120u;
+        constexpr uint32_t kHoming = 0x44a1e0u; // the methods of the bolt that finds its own way, HolyBolt
+        constexpr uint32_t kFan = 3; // a missile weapon's kind: one of several side by side
 
         constexpr float kHead = 50.0f, kDistance = 125.0f, kSide = 28.0f, kSkin = 12.0f, kNearest = 14.0f;
         constexpr float kNearPlane = 18.0f, kNearWide = 24.0f, kNearHigh = 9.0f; // the picture's nearest plane, half sizes
         constexpr float kTurn = 560.0f, kTilt = 330.0f; // a frame, the turn as fast as the game's own camera
         constexpr int32_t kLowest = -0x1300, kHighest = 0x2c00, kLevel = 0x500;
-        constexpr float kReach = 300.0f, kShotHeight = 36.0f; // the bow's range; about where arrows and spells leave
+        constexpr float kReach = 300.0f;                   // the bow's range
+        constexpr float kFar = 1200.0f, kNearAim = 60.0f; // past the player: how far the aim looks, and the least for a heading
 
+        constexpr float kRadians = 3.14159265f / 32768.0f; // the game's angles
         constexpr int32_t kLayer = 1;
 
         std::atomic<bool> g_on{false};
         std::mutex g_lock;
         std::string g_path;
+
+        struct Vec
+        {
+            float x = 0, y = 0, z = 0;
+            Vec operator+(Vec o) const { return {x + o.x, y + o.y, z + o.z}; }
+            Vec operator-(Vec o) const { return {x - o.x, y - o.y, z - o.z}; }
+            Vec operator*(float s) const { return {x * s, y * s, z * s}; }
+        };
 
         // Not in save states: it comes back in a frame.
         struct
@@ -64,15 +88,10 @@ namespace con::camera
             int16_t classic = 0;       // the pitch the game's own camera had
             bool resetting = false;
             int32_t drawing = 0; // frames into an attack
+            Vec at;              // what the middle of the view is on
+            int16_t heading = 0; // from the player to it
+            std::unordered_map<uint32_t, float> climb; // the player's shots, how much they rise a step
         } g;
-
-        struct Vec
-        {
-            float x = 0, y = 0, z = 0;
-            Vec operator+(Vec o) const { return {x + o.x, y + o.y, z + o.z}; }
-            Vec operator-(Vec o) const { return {x - o.x, y - o.y, z - o.z}; }
-            Vec operator*(float s) const { return {x * s, y * s, z * s}; }
-        };
 
         template <typename T> T get(const uint8_t *rdram, uint32_t address)
         {
@@ -179,22 +198,95 @@ namespace con::camera
             put(rdram, camera + kYaw, yaw);
         }
 
+        uint32_t localPlayer(const uint8_t *rdram) { return kPlayersAt + get<uint32_t>(rdram, kLocalPlayers) * kPlayerSize; }
+
         bool holdsBow(const uint8_t *rdram)
         {
-            const int8_t weapon = get<int8_t>(rdram, kPlayersAt + get<uint32_t>(rdram, kLocalPlayers) * kPlayerSize + kWeapon);
+            const int8_t weapon = get<int8_t>(rdram, localPlayer(rdram) + kWeapon);
             return weapon == 4 || weapon == 6;
         }
 
-        int16_t aim(const uint8_t *rdram)
+        // Arrows left, as playerAmmoRemaining finds them.
+        bool hasArrows(const uint8_t *rdram, uint32_t player)
         {
-            const Vec from = get<Vec>(rdram, g.object + kPosition), eye = get<Vec>(rdram, kCameraPosition), ahead = axis(rdram, 2);
-            return aimHeading({eye.x, eye.y}, {ahead.x, ahead.y}, {from.x, from.y}, g.distance, kReach);
+            for (uint32_t item = player + kItems; item < player + kItems + 64u * 0x48u; item += 0x48u)
+                if (const uint32_t what = get<uint32_t>(rdram, item); what && get<int8_t>(rdram, what + 0x1cu) == 8)
+                    return get<int16_t>(rdram, item + 4u) > 0;
+            return false;
         }
+
+        // A bow with arrows, or a spell chosen that flies.
+        bool canShoot(const uint8_t *rdram)
+        {
+            const uint32_t player = localPlayer(rdram);
+            if (holdsBow(rdram) && hasArrows(rdram, player))
+                return true;
+            for (uint32_t button = 0; button < 2u; ++button)
+            {
+                const int8_t chosen = get<int8_t>(rdram, player + kSpellChosen + button);
+                if (chosen >= 0 && chosen < kSpellCount &&
+                    shotSkill(con::mods::original(get<int16_t>(rdram, player + kSpells + uint32_t(chosen) * kSpellSize + kSkill))))
+                    return true;
+            }
+            return false;
+        }
+
+        // How far along `delta` the first creature is that the player's shots hit.
+        float clearCreatures(uint8_t *rdram, const R5900Context *ctx, Runtime *rt, Vec from, Vec delta)
+        {
+            constexpr uint32_t kMost = 0x200u; // as many as the game takes
+            Call call(rdram, ctx, rt);
+            const uint32_t list = call.scratch - 0x100u - kMost * 4u, methods = get<uint32_t>(rdram, g.object + kMethods) + kCanHit;
+            setRegU32(&call.own, 29, list - 0x100u);
+            const Vec to = from + delta;
+            put(rdram, call.scratch, Vec{std::min(from.x, to.x), std::min(from.y, to.y), std::min(from.z, to.z)});
+            put(rdram, call.scratch + 0x10u, Vec{std::max(from.x, to.x), std::max(from.y, to.y), std::max(from.z, to.z)});
+            setRegU32(&call.own, 4, call.scratch);
+            setRegU32(&call.own, 5, call.scratch + 0x10u);
+            setRegU32(&call.own, 6, list);
+            setRegU32(&call.own, 7, kMost);
+            call(&objectFindInBox__FG6Point3T0PP10GameObjecti_0x13ef30);
+            float free = 1.0f;
+            for (uint32_t i = 0; i < kMost; ++i)
+            {
+                const uint32_t other = get<uint32_t>(rdram, list + i * 4u);
+                if (!other)
+                    break;
+                const uint32_t flags = get<uint32_t>(rdram, other + kFlags);
+                if (other == g.object || !(flags & kCreature) || (flags & kNotThere))
+                    continue;
+                const Vec at = get<Vec>(rdram, other + kPosition);
+                const float hit = pastUpright({from.x, from.y, from.z}, {delta.x, delta.y, delta.z}, {at.x, at.y, at.z},
+                                              get<float>(rdram, other + kRadius), get<float>(rdram, other + kHeight));
+                if (hit >= free)
+                    continue;
+                setRegU32(&call.own, 4, g.object + int32_t(get<int16_t>(rdram, methods)));
+                setRegU32(&call.own, 5, other);
+                bozo_call_indirect(rdram, &call.own, rt, get<uint32_t>(rdram, methods + 4u));
+                if (getRegU32(&call.own, 2))
+                    free = hit;
+            }
+            return free;
+        }
+
+        // What the middle of the view is on, from the player's depth on.
+        void takeAim(uint8_t *rdram, const R5900Context *ctx, Runtime *rt, Vec shoulderAt, Vec ahead)
+        {
+            const Vec delta = ahead * kFar;
+            float free = std::min(clear(rdram, ctx, rt, shoulderAt, delta, 1.0f), clearDrawn(shoulderAt, delta));
+            free *= clearCreatures(rdram, ctx, rt, shoulderAt, delta * free);
+            g.at = shoulderAt + delta * free;
+            const Vec from = get<Vec>(rdram, g.object + kPosition);
+            const float flat = std::hypot(ahead.x, ahead.y);
+            g.heading = aimHeading({shoulderAt.x, shoulderAt.y}, {ahead.x, ahead.y}, {from.x, from.y}, 0.0f, std::max(kFar * free * flat, kNearAim));
+        }
+
+        bool ours(uint32_t object) { return g.active && object && object == g.object; }
 
         void turnToAim(uint8_t *rdram, uint32_t object)
         {
-            if (g.active && object == g.object)
-                put(rdram, object + kHeading, aim(rdram));
+            if (ours(object))
+                put(rdram, object + kHeading, g.heading);
         }
 
         void normalCamera(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
@@ -209,7 +301,8 @@ namespace con::camera
                     put(rdram, camera + kPitch, g.classic);
                 return original(rdram, ctx, rt);
             }
-            const Vec head = get<Vec>(rdram, object + kPosition) + Vec{0, 0, kHead};
+            Vec head = get<Vec>(rdram, object + kPosition);
+            head.z = feet::drawnHeight(rdram, ctx, rt, object) + kHead;
             Vec focus = get<Vec>(rdram, camera + kFocus);
             const auto off = [&] { const Vec d = head - focus; return std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z); };
             if (!g.active || g.object != object || off() > 200.0f)
@@ -274,7 +367,8 @@ namespace con::camera
             g.back = distance > g.distance ? std::min(g.back + 0.2f, 4.0f) : 0.0f;
             g.distance = std::min(distance, g.distance + g.back);
             view(rdram, ctx, rt, camera, shoulderAt - ahead * g.distance);
-            g.crosshair = get<uint32_t>(rdram, camera + kInput) != 0;
+            takeAim(rdram, ctx, rt, shoulderAt, ahead);
+            g.crosshair = get<uint32_t>(rdram, camera + kInput) != 0 && canShoot(rdram);
             // An archer stays on the aim while shooting, against the left stick; no longer than a shot, for a death or a fall.
             g.drawing = get<int32_t>(rdram, object + kFree) ? 0 : g.drawing + 1;
             if (g.drawing > 0 && g.drawing < 60 && holdsBow(rdram))
@@ -347,6 +441,87 @@ namespace con::camera
                 turnToAim(rdram, getRegU32(ctx, 4));
             playerFindTarget__6Playerf_0x1a9710(rdram, ctx, rt);
         }
+
+        // A shot from `from` that flies along `v` goes to the crosshair instead, as fast; `aside` from it when it is one of a fan.
+        Vec aimed(Vec from, Vec v, float aside)
+        {
+            const Vec to = g.at - from;
+            const float flat = std::hypot(to.x, to.y), heading = (flat < kNearAim ? float(g.heading) * kRadians : std::atan2(to.y, to.x)) + aside;
+            const float steep = std::clamp(to.z / std::max(flat, 1.0f), -2.0f, 2.0f);
+            return Vec{std::cos(heading), std::sin(heading), steep} * std::sqrt((v.x * v.x + v.y * v.y + v.z * v.z) / (1.0f + steep * steep));
+        }
+
+        void missile(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t owner = getRegU32(ctx, 11), speed = getRegU32(ctx, 9);
+            if (ours(owner))
+            {
+                const Vec v = get<Vec>(rdram, speed);
+                const float before = std::atan2(v.y, v.x);
+                const float aside = getRegU32(ctx, 5) == kFan ? before - float(get<int16_t>(rdram, owner + kHeading)) * kRadians : 0.0f;
+                const Vec now = aimed(get<Vec>(rdram, getRegU32(ctx, 8)), v, aside);
+                put(rdram, speed, now);
+                setRegU32(ctx, 10, uint32_t(int32_t(int16_t(getRegU32(ctx, 10) + uint32_t(std::lround((std::atan2(now.y, now.x) - before) / kRadians))))));
+            }
+            __13MissileWeaponiP12_modelHeaderP8_textureG6Point3T4iP8CreatureP10_vagHeaderT8iiiiiiPQ24item11description_0x1450e8(rdram, ctx, rt);
+        }
+
+        // The others take a heading, and get their speed from it as they are made.
+        template <void (*Make)(uint8_t *, R5900Context *, Runtime *), uint32_t Speed> void flat(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t made = getRegU32(ctx, 4), owner = getRegU32(ctx, 7);
+            if (!ours(owner))
+                return Make(rdram, ctx, rt);
+            Call call(rdram, ctx, rt); // to its end, for its speed
+            call(Make);
+            setRegU32(ctx, 2, getRegU32(&call.own, 2));
+            ctx->pc = getRegU32(ctx, 31);
+            const Vec v = get<Vec>(rdram, made + Speed);
+            const float aside = std::atan2(v.y, v.x) - float(get<int16_t>(rdram, owner + kHeading)) * kRadians;
+            put(rdram, made + Speed, aimed(get<Vec>(rdram, made + kPosition), v, aside));
+        }
+
+        // Shock of Fire's bolt takes its speed as a vector.
+        void sparks(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t speed = getRegU32(ctx, 6);
+            if (ours(getRegU32(ctx, 7)))
+                put(rdram, speed, aimed(get<Vec>(rdram, getRegU32(ctx, 5)), get<Vec>(rdram, speed), 0.0f));
+            __6SparksG6Point3T1P8CreatureP10_vagHeaderT4iiii_0x21d2a0(rdram, ctx, rt);
+        }
+
+        // The rest of the spells that fly move level, so they rise or fall to the crosshair's height. Not what a shot bursts into there.
+        void projectile(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t made = getRegU32(ctx, 4);
+            g.climb.erase(made);
+            if (ours(getRegU32(ctx, 6)))
+            {
+                const Vec to = g.at - get<Vec>(rdram, getRegU32(ctx, 5));
+                if (const float flat = std::hypot(to.x, to.y); flat >= kNearAim)
+                    g.climb[made] = std::clamp(to.z / flat, -2.0f, 2.0f);
+            }
+            __10ProjectileG6Point3P10GameObjectPQ210GameObject11resourceMap_0x153fd0(rdram, ctx, rt);
+        }
+
+        void move(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t object = getRegU32(ctx, 4), step = getRegU32(ctx, 5);
+            if (const auto shot = g.climb.find(object); shot != g.climb.end() && get<uint32_t>(rdram, object + kMethods) != kHoming)
+                if (const Vec v = get<Vec>(rdram, step); v.z == 0.0f)
+                    put(rdram, step + 8u, std::hypot(v.x, v.y) * shot->second);
+            move__10ProjectileG6Point3_0x144cb8(rdram, ctx, rt);
+        }
+
+        // A shock only moves level by itself.
+        void runShock(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t shock = getRegU32(ctx, 4);
+            const Vec v = get<Vec>(rdram, shock + kShockSpeed);
+            if (v.x != 0.0f || v.y != 0.0f)
+                put(rdram, shock + kPosition + 8u, get<float>(rdram, shock + kPosition + 8u) + v.z);
+            msg_run__15ShockProjectile_0x28c910(rdram, ctx, rt);
+        }
     }
 
     bool shoulder() { return g_on.load(std::memory_order_relaxed); }
@@ -376,19 +551,18 @@ namespace con::camera
         return g.showing ? cover(matrix, vertices, g.distance * 0.6f, 640.0f * con::widescreen::extent()) : 0u;
     }
 
-    // Where a shot goes: level with the player's hands, so above the middle of the view when looking down.
+    uint64_t closeCover(const std::array<float, 16> &matrix, const std::vector<bozo::render::Vertex> &vertices,
+                        const std::array<float, 3> &low, const std::array<float, 3> &high)
+    {
+        return reaches(matrix, low, high, g.distance * 0.6f) ? closeCover(matrix, vertices) : 0u;
+    }
+
     void frame(uint8_t *rdram, R5900Context *ctx, Runtime *)
     {
         g.showing = showing(rdram, getRegU32(ctx, 28));
         if (!std::exchange(g.crosshair, false) || !g.active)
             return;
-        const float heading = float(aim(rdram)) * (3.14159265f / 32768.0f);
-        const Vec at = get<Vec>(rdram, g.object + kPosition) + Vec{std::cos(heading) * kReach, std::sin(heading) * kReach, kShotHeight} -
-                       get<Vec>(rdram, kCameraPosition);
-        const Vec right = axis(rdram, 0), down = axis(rdram, 1), ahead = axis(rdram, 2);
-        const auto dot = [&](Vec a) { return a.x * at.x + a.y * at.y + a.z * at.z; };
-        const float depth = std::max(dot(ahead), 1.0f);
-        const float x = 320.0f + 320.0f * dot(right) / depth, y = std::clamp(224.0f + 448.0f * dot(down) / depth, 24.0f, 424.0f);
+        constexpr float x = 320.0f, y = 224.0f;
         for (const auto &[grow, colour] : {std::pair{0.0f, 0x80e0f4ffu}, std::pair{1.0f, 0x60000000u}}) { // the 2D list draws the last queued first
             const auto bar = [&](float x0, float y0, float x1, float y1) {
                 con::overlay::box(kLayer, x + x0 - grow, y + y0 - grow, x + x1 + grow, y + y1 + grow, colour);
@@ -406,6 +580,17 @@ namespace con::camera
         runtime.registerFunction(kSetViewCenter, &setViewCenter);
         runtime.registerFunction(kCastNewStyle, &castSpell);
         runtime.registerFunction(kFindTarget, &findTarget);
+        runtime.registerFunction(kMissile, &missile);
+        runtime.registerFunction(kFireArrow, &flat<__19FireArrowProjectileG6Point3sP10GameObjectiP5Skill_0x29db90, kArrowSpeed>);
+        runtime.registerFunction(kColdArrow, &flat<__19ColdArrowProjectileG6Point3sP10GameObjectiP5Skill_0x29e6a8, kArrowSpeed>);
+        runtime.registerFunction(kPoisonArrow, &flat<__21PoisonArrowProjectileG6Point3sP10GameObjectiP5Skill_0x29ff88, kArrowSpeed>);
+        runtime.registerFunction(kMultiFire, &flat<__19MultiFireProjectileG6Point3sP10GameObjectiP5Skill_0x2a12d8, kArrowSpeed>);
+        runtime.registerFunction(kExplodeArrow, &flat<__22ExplodeArrowProjectileG6Point3sP10GameObjectiP5Skill_0x2a2930, kArrowSpeed>);
+        runtime.registerFunction(kShock, &flat<__15ShockProjectileG6Point3sP10GameObjectP5Skilli_0x28c670, kShockSpeed>);
+        runtime.registerFunction(kRunShock, &runShock);
+        runtime.registerFunction(kSparks, &sparks);
+        runtime.registerFunction(kProjectile, &projectile);
+        runtime.registerFunction(kMove, &move);
         runtime.registerFunction(kProject, &project);
         runtime.registerFunction(kStartDialog, &startDialog);
     }

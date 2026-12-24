@@ -328,4 +328,37 @@ namespace con::lights
             out[v] = colour(amount, lit);
         }
     }
+
+    bozo::render::KeptLight kept(const ChunkLights &lights)
+    {
+        bozo::render::KeptLight out;
+        out.kind = bozo::render::KeptLight::Near;
+        for (uint32_t k = 0; k < 4; ++k) {
+            out.base[k] = k < 3 ? lights.base : 128.0f;
+            out.falloff[k] = lights.falloff[k];
+            out.floor[k] = lights.floor[k];
+            for (uint32_t c = 0; c < 4; ++c) {
+                out.at[k][c] = c < 3 ? lights.position[k][c] : lights.reach[k];
+                out.colour[k][c] = lights.colour[k][c];
+            }
+        }
+        return out;
+    }
+
+    bozo::render::KeptLight kept(const Lights &lights, const std::array<float, 16> &m)
+    {
+        bozo::render::KeptLight out;
+        out.kind = bozo::render::KeptLight::Facing;
+        std::copy(lights.ambient.begin(), lights.ambient.end(), out.base);
+        for (uint32_t k = 0; k < 3; ++k) { // the camera's axes, to turn the lights into the world's
+            const float length = std::sqrt(m[k] * m[k] + m[4 + k] * m[4 + k] + m[8 + k] * m[8 + k]);
+            const float scale = length > 0.0f ? 0.99f / length : 0.0f;
+            for (uint32_t l = 0; l < 4; ++l) {
+                out.colour[l][k] = lights.colour[l][k];
+                for (uint32_t c = 0; c < 3; ++c)
+                    out.at[l][c] += lights.direction[l][k] * scale * m[4 * c + k];
+            }
+        }
+        return out;
+    }
 }

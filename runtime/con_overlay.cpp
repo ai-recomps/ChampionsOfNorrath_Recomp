@@ -223,9 +223,11 @@ namespace con::overlay
             const HudEdge edge{g_pending};
             const Nudge nudge{g_pending};
             if (const auto texture = g_record ? nullptr : lookUp(rdram, ctx, getRegU32(ctx, 4))) {
+                // The game's draws one line lower than asked; boxes ask one line higher for their corners, not for their sides.
+                // A picture from the top of the screen still starts there: a TV hid the line this left open.
                 const float x = float(int32_t(getRegU32(ctx, 5))), y = float(int32_t(getRegU32(ctx, 6)));
-                drawQuad(g_pending, texture, int32_t(getRegU32(ctx, 7)), Clip{}, x, y, x + float(texture->width),
-                         y + float(texture->height), 0, 0, 1, 1, getRegU32(ctx, 8));
+                drawQuad(g_pending, texture, int32_t(getRegU32(ctx, 7)), Clip{}, x, y == 0.0f ? y : y + 1.0f, x + float(texture->width),
+                         y + 1.0f + float(texture->height), 0, 0, 1, 1, getRegU32(ctx, 8));
             }
             ctx->pc = getRegU32(ctx, 31);
         }
