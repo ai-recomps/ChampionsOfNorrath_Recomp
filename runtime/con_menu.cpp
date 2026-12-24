@@ -34,6 +34,7 @@
 #include "con_camera.h"
 
 #include "con_functions.h"
+#include "con_loot.h"
 #include "con_net.h"
 
 #include "bozo/context.h"
@@ -81,7 +82,7 @@ namespace con::menu
 
         // ---- The pages -------------------------------------------------------------------------------------------
         enum Page { Closed, Top, AudioPage, ControlsPage, DisplayPage, GameplayPage, OnlinePage };
-        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Back, Assign, NetMode, NetCode, NetRelay, NetStatus, NetStart };
+        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Beams, Back, Assign, NetMode, NetCode, NetRelay, NetStatus, NetStart };
         struct Item
         {
             const char *name;
@@ -101,7 +102,7 @@ namespace con::menu
              {"Internal Resolution", Scale, 0}, {"Sharpness", Sharp, 0}, {"Surface Relief", Relief, 0}, {"Texture Detail", Detail, 0}, {"Texture Smoothing", Texture, 0}, {"Window Size", Size, 0},
              {"Back", Back, 0}},
             {{"Blood", Game, 8}, {"Camera", Camera, 0}, {"Chat Text", Game, 11}, {"Combat Camera Swivel", Game, 4},
-             {"Damage Text", Game, 10}, {"Player Markers", Game, 12}, {"Subtitles", Game, 9}, {"Back", Back, 0}},
+             {"Damage Text", Game, 10}, {"Loot Beams", Beams, 0}, {"Player Markers", Game, 12}, {"Subtitles", Game, 9}, {"Back", Back, 0}},
             {{"Start", NetStart, 0}, {"Mode", NetMode, 0}, {"Room Code", NetCode, 0}, {"Relay", NetRelay, 0},
              {"Status", NetStatus, 0}, {"Back", Back, 0}},
         };
@@ -332,6 +333,8 @@ namespace con::menu
         {
             if (own == Camera)
                 return con::camera::setShoulder(!con::camera::shoulder());
+            if (own == Beams)
+                return con::loot::setBeams(!con::loot::beams());
             std::lock_guard<std::mutex> lock(g_videoLock);
             Video &v = g_video;
             if (own == Mode)
@@ -565,6 +568,7 @@ namespace con::menu
                 if (v.textureDetail > 1) std::snprintf(value, sizeof value, "%dx", v.textureDetail);
                 else std::snprintf(value, sizeof value, "Original");
                 break;
+            case Beams: std::snprintf(value, sizeof value, "%s", con::loot::beams() ? "On" : "Off"); break;
             case Camera: std::snprintf(value, sizeof value, "%s", con::camera::shoulder() ? "Over the Shoulder" : "Classic"); break;
             default: break;
             }

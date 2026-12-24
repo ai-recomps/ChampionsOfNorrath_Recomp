@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc27](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc27), a pre-release with Windows, Linux and
-source packages. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc28](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc28), a pre-release with Windows, Linux and
+source packages. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in the launcher. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -148,7 +148,7 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc27, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc28, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 
@@ -193,6 +193,12 @@ field of view.
 The Display page (Options in the main or pause menu) sets the picture: Color Saturation, Contrast, Gamma, Glow, Depth
 Shading, Surface Relief and Sharpness, next to anti-aliasing, texture detail and smoothing, resolution and window mode.
 100%, Off and Original give the original look.
+
+## Your own items, abilities and classes
+
+Loot and classes in the launcher adds your own items, abilities and classes, and sets how often Legendary loot drops. It
+edits `mods.ini`, next to the saves: [docs/MODS.md](docs/MODS.md). Loot on the
+ground stands in a beam of light in the colour of its rarity (Options > Gameplay > Loot Beams).
 
 ## Cheats
 

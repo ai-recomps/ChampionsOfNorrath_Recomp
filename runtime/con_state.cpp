@@ -4,6 +4,7 @@
 #include "con_characters.h"
 #include "con_cheats.h"
 #include "con_decals.h"
+#include "con_loot.h"
 #include "con_overlay.h"
 #include "con_particles.h"
 #include "con_shadows.h"
@@ -34,6 +35,7 @@ namespace con
         particles::clear();
         shadows::clear();
         decals::clear();
+        loot::clear();
         cheats::stateLoaded();
     }
 

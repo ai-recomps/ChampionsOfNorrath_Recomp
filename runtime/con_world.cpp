@@ -5,6 +5,7 @@
 #include "con_characters.h"
 #include "con_decals.h"
 #include "con_lights.h"
+#include "con_loot.h"
 #include "con_overlay.h"
 #include "con_particles.h"
 #include "con_shadows.h"
@@ -808,6 +809,8 @@ namespace con::world
             }
         }
         con::particles::submit();
+        if (scene && !modelOnly)
+            con::loot::submit();
         g_published = scene;
         {
             Eye eye;
@@ -852,6 +855,7 @@ namespace con::world
         con::particles::clear();
         con::shadows::clear();
         con::decals::clear();
+        con::loot::clear();
         g_water.clear();
         g_queue.clear();
     }

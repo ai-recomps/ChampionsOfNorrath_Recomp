@@ -1330,6 +1330,10 @@ Install
 Your saves and settings
   %APPDATA%\\CoN_Recomp (the launcher's Maintenance tab opens it). They stay when you update.
 
+Your own items, abilities and classes
+  "Loot and classes" in the launcher makes them. The full guide (on the web):
+  https://github.com/{repo}/blob/HEAD/docs/MODS.md
+
 Updates
   The launcher tells you when a new version is out (Settings: turn that check off; it only asks GitHub
   for the latest version number). Download the new zip and unzip it where you unzipped this one
@@ -1377,6 +1381,10 @@ Installation
 
 Vos sauvegardes et réglages
   %APPDATA%\\CoN_Recomp (l'onglet Maintenance du lanceur l'ouvre). Ils restent lors d'une mise à jour.
+
+Vos propres objets, capacités et classes
+  Le bouton « Loot and classes » du lanceur sert à les créer. Le guide complet (en ligne, en anglais) :
+  https://github.com/{repo}/blob/HEAD/docs/MODS.md
 
 Mises à jour
   Le lanceur vous prévient quand une nouvelle version sort (Réglages : désactivez cette vérification ; elle demande
@@ -1450,6 +1458,10 @@ Install
 
 Your saves and settings
   ~/.local/share/con_recomp (the launcher's Maintenance tab opens it). They stay when you update.
+
+Your own items, abilities and classes
+  "Loot and classes" in the launcher makes them. The full guide (on the web):
+  https://github.com/{repo}/blob/HEAD/docs/MODS.md
 
 Updates
   The launcher tells you when a new version is out, and its Update button installs it. Or extract the new archive

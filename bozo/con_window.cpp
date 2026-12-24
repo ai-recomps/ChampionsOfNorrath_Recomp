@@ -9,7 +9,9 @@
 #include "con_saves.h"
 #include "con_functions.h"
 #include "con_camera.h"
+#include "con_loot.h"
 #include "con_menu.h"
+#include "con_mods.h"
 #include "con_name.h"
 #include "con_net.h"
 #include "con_picture.h"
@@ -188,6 +190,8 @@ int main(int argc, char **argv)
     con::net::setConfigDir(bozo::app::userDirectory().string()); // net.ini beside input.ini and video.ini
     con::picture::install(bozo::app::userDirectory().string()); // picture.ini, likewise
     con::camera::setConfigDir(bozo::app::userDirectory().string()); // camera.ini, likewise
+    con::loot::setConfigDir(bozo::app::userDirectory().string()); // loot.ini, likewise
+    con::mods::setConfigDir(bozo::app::userDirectory().string()); // mods.ini, likewise
     port->install(registry);
     con::menu::setVideo(
         [] {

@@ -4,6 +4,7 @@
 #include "con_camera.h"
 
 #include "con_functions.h"
+#include "con_mods.h"
 #include "con_overlay.h"
 #include "con_widescreen.h"
 #include "con_world.h"
@@ -190,7 +191,7 @@ namespace con::camera
                 return true;
             for (const uint32_t button : {0u, 1u})
                 if (const uint8_t slot = get<uint8_t>(rdram, player + kSelected + button);
-                    slot < kSpells && aimedSkill(get<int16_t>(rdram, player + kSpellTable + slot * kSpellSize + kSkill)))
+                    slot < kSpells && aimedSkill(con::mods::original(get<int16_t>(rdram, player + kSpellTable + slot * kSpellSize + kSkill))))
                     return true;
             return false;
         }
@@ -295,7 +296,7 @@ namespace con::camera
         void castSpell(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t spell = getRegU32(ctx, 5);
-            if (spell && aimedSkill(get<int16_t>(rdram, spell + kSkill)) && get<int16_t>(rdram, getRegU32(ctx, 4) + kCooldown) <= 0)
+            if (spell && aimedSkill(con::mods::original(get<int16_t>(rdram, spell + kSkill))) && get<int16_t>(rdram, getRegU32(ctx, 4) + kCooldown) <= 0)
                 turnToAim(rdram, getRegU32(ctx, 4));
             castNewStyle__6PlayerP11spellStruct_0x196c50(rdram, ctx, rt);
         }

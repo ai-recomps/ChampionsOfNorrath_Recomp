@@ -17,6 +17,7 @@
 
 #include "build_model.h"
 #include "config.h"
+#include "mods_editor.h"
 #include "platform.h"
 #include "ui.h"
 #include "update_order.h"
@@ -366,6 +367,7 @@ struct App
     bool openWhatsNew = false;
 
     bool wantQuit = false, quit = false;
+    ModsEditor mods; // the "Loot and classes" page
     double time = 0;
     std::string pendingShot; // the selftest's screenshot of this frame
 
@@ -1093,6 +1095,9 @@ static void drawReady(App &app, float inner)
         ui::text(fileName(app.cfg.disc).c_str(), 16, ui::color::inkFaint);
         ImGui::EndGroup();
         ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + S(84)));
+        gap(6);
+        if (ui::button("Loot and classes", ImVec2(S(300), S(48))))
+            app.mods.open(app.p.user);
     }
     else
     {
@@ -1299,12 +1304,15 @@ static void drawFrame(App &app)
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoBringToFrontOnFocus);
     const float gutter = S(44);
-    drawTitle(gutter, S(100));
+    const bool editing = app.mods.shown && app.phase == Phase::Ready; // its forms need the title's room
+    const float top = editing ? S(32) : S(208);
+    if (!editing)
+        drawTitle(gutter, S(100));
 
     const float cardW = std::min(W - 2 * gutter, S(1040));
     const float pad = 30;
     const float inner = cardW - 2 * S(pad);
-    ImGui::SetCursorScreenPos(ImVec2(gutter, S(208)));
+    ImGui::SetCursorScreenPos(ImVec2(gutter, top));
     ui::beginCard(cardW, pad);
     switch (app.phase)
     {
@@ -1322,11 +1330,14 @@ static void drawFrame(App &app)
             drawBuilding(app, inner);
         else if (app.phase == Phase::Failed)
             drawFailed(app, inner);
+        else if (editing)
+            app.mods.draw(inner, H - top - 2 * S(pad) - S(56));
         else
             drawReady(app, inner);
         break;
     }
     ui::endCard();
+    app.quit |= app.mods.quit;
 
     // The footer: the version.
     ImGui::SetCursorScreenPos(ImVec2(gutter, H - S(44)));
@@ -1485,6 +1496,26 @@ struct Selftest
         steps.push_back({"wait for the update check", [](App &app, double t)
                          { return t > 6.0 || (app.updates.get() != UpdateCheck::State::Running && t > 0.5); }});
         steps.push_back(shot("s1-play", 0.5));
+        steps.push_back({"loot and classes", [](App &app, double)
+                         {
+                             app.mods.open(app.p.user);
+                             return true;
+                         }});
+        for (const auto &[name, tab] : {std::pair{"s2-items", ModsEditor::Tab::Items}, std::pair{"s3-abilities", ModsEditor::Tab::Abilities},
+                                        std::pair{"s4-classes", ModsEditor::Tab::Classes}, std::pair{"s5-legendary", ModsEditor::Tab::Legendary}})
+        {
+            steps.push_back({name, [tab = tab](App &app, double)
+                             {
+                                 app.mods.tab = tab;
+                                 return true;
+                             }});
+            steps.push_back(shot(name, 0.5));
+        }
+        steps.push_back({"back", [](App &app, double)
+                         {
+                             app.mods.shown = false;
+                             return true;
+                         }});
         steps.push_back({"what's new", [](App &app, double)
                          {
                              app.openWhatsNew = !app.whatsNew.empty();
@@ -2055,6 +2086,8 @@ int main(int argc, char **argv)
         {
             if (app.building)
                 app.wantQuit = true;
+            else if (app.mods.changed())
+                app.mods.leave(true);
             else if (app.updateStep != App::UpdateStep::Installing) // installing: not stopped half way
                 break;
         }

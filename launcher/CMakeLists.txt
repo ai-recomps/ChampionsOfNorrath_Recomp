@@ -142,7 +142,7 @@ list(JOIN LAUNCHER_VERSION_NUMBERS "," LAUNCHER_FILEVERSION)
 
 set(LAUNCHER_EXO2 "${_font_dir}/exo2.ttf")
 set(LAUNCHER_OFL "${_font_dir}/OFL.txt")
-set(LAUNCHER_SOURCES src/main.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
+set(LAUNCHER_SOURCES src/main.cpp src/mods_editor.cpp src/ui.cpp src/window.cpp src/build_model.cpp src/config.cpp
     "${LAUNCHER_BOZO_DIR}/runtime/render/png_write.cpp")
 
 if(WIN32)
@@ -180,7 +180,8 @@ else()
     target_link_libraries(con_launcher PRIVATE launcher_imgui Threads::Threads ${CMAKE_DL_LIBS})
     target_link_options(con_launcher PRIVATE -static-libstdc++ -static-libgcc -s)
 endif()
-target_include_directories(con_launcher PRIVATE "${LAUNCHER_BOZO_DIR}/runtime/include")
+# ../runtime: con_mods_file.h alone, the game's reader of mods.ini.
+target_include_directories(con_launcher PRIVATE "${LAUNCHER_BOZO_DIR}/runtime/include" "${CMAKE_CURRENT_SOURCE_DIR}/../runtime")
 target_compile_definitions(con_launcher PRIVATE CON_VERSION="${LAUNCHER_VERSION}" CON_COMMIT="${LAUNCHER_COMMIT}")
 
 # The update check's version order and release choice, without a display or the network (src/update_order.h).

@@ -9,9 +9,11 @@
 // and a short description of the one picked (ours, shorter than the game's); Accept there goes on to Allocate
 // Abilities, Back returns to Change Appearance.
 // Two or more local players make their characters at the same time, on panels of our own: partyTask.
+// The classes of mods.ini (con_mods.h) follow the five in both lists.
 // The selection screen runs playerInit before the box, so the chosen class goes straight into the player record on
-// Accept. CON_CLASS=<0..4> forces one class for every playerInit (testing), CON_RACE_CLASS_LOG=1 logs each one.
+// Accept. CON_CLASS=<0..4, 5 on for mods.ini's> forces one class for every playerInit (testing), CON_RACE_CLASS_LOG=1 logs each one.
 #include "con_functions.h"
+#include "con_mods.h"
 #include "con_name.h"
 #include "con_overlay.h"
 
@@ -71,9 +73,10 @@ namespace con::race_class
 
         bool g_inTask = false, g_classStep = false, g_confirmed = false, g_toClass = false, g_toAbilities = false;
         uint32_t g_lastMode = 0, g_lastHeld = 0;
-        int32_t g_hero = 0;                       // the class shown, as a hero index 0..4
-        int32_t g_chosen[4] = {-1, -1, -1, -1};   // per player, set on Accept in the class step
+        int32_t g_hero = 0;                       // the class shown: a hero index 0..4, from 5 on those of mods.ini
+        int32_t g_chosen[4] = {-1, -1, -1, -1};   // per player, set on Accept in the class step: a class number, from 5 on those of mods.ini
         uint32_t g_character[4] = {~0u, ~0u, ~0u, ~0u}; // +0x54 still to put back after a re-init that left mid-call
+        int32_t g_become[4] = {-1, -1, -1, -1};   // likewise, the class of mods.ini still to make of it
         std::vector<std::pair<uint32_t, uint16_t>> g_restore; // characters cut for one frame
 
         uint8_t *at(uint8_t *rdram, uint32_t address) { return rdram + (address & 0x1ffffffu); }
@@ -197,6 +200,27 @@ namespace con::race_class
             {u"Pure spellcaster.", u"Long-range and area spells.", u"Weak in melee. No shields."},
             {u"Fighter with disease and pet spells.", u"Summons undead. Ranged spells.", u"Costly spells. Weak vs disease-immune foes."},
         };
+        constexpr const char16_t *kRaceNames[kClasses] = {u"Barbarian", u"Wood Elf", u"High Elf", u"Erudite", u"Dark Elf"};
+        constexpr const char16_t *kClassNames[kClasses] = {u"Warrior", u"Ranger", u"Cleric", u"Wizard", u"Shadow Knight"};
+
+        // A pick from the class list: the five heroes' classes, then those of mods.ini.
+        int32_t picks() { return kClasses + int32_t(con::mods::file().classes.size()); }
+        int32_t listColumns() { return picks() > kClasses ? 1 : 2; }
+        const con::mods::Class *custom(int32_t pick) { return pick < kClasses ? nullptr : &con::mods::file().classes[size_t(pick - kClasses)]; }
+        int32_t classOf(int32_t pick) { return pick < kClasses ? kHeroClass[pick] : pick; }
+        int32_t heroOf(int32_t pick)
+        {
+            const con::mods::Class *own = custom(pick);
+            return own ? int32_t(std::find(std::begin(kHeroClass), std::end(kHeroClass), own->base) - std::begin(kHeroClass)) : pick;
+        }
+        std::u16string wide(std::string_view s) { return {s.begin(), s.end()}; }
+        std::u16string nameOf(int32_t pick) { return custom(pick) ? wide(custom(pick)->name) : kClassNames[pick]; }
+        std::u16string textOf(int32_t pick, uint32_t part)
+        {
+            const con::mods::Class *own = custom(pick);
+            const std::string none, &text = !own ? none : part == 0 ? own->description : part == 1 ? own->strengths : own->weaknesses;
+            return text.empty() ? kClassTexts[heroOf(pick)][part] : wide(text);
+        }
         constexpr const char *kDonor = "yoursel87ad"; // 452 characters of a ferry captain's dialogue
         constexpr uint32_t kDonorPart = 150u;
         uint32_t g_donorUnits = 0; // measured before the first write (a written part ends the text early)
@@ -219,6 +243,25 @@ namespace con::race_class
             return to;
         }
 
+        // The character sheet (runStats) picks "Barbarian Warrior" by race or class alone, from the game's five pairs: the
+        // player's own race and class instead. 0 for any other call.
+        uint32_t sheetName(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t from = getRegU32(ctx, 31), player = getRegU32(ctx, 22); // s6: its player record
+            if (from != 0x1bd740u && from != 0x1bd760u)
+                return 0;
+            const uint32_t race = word(rdram, player + kCharacter) / 2, slot = (player - kPlayersAt) / kPlayerSize;
+            const auto hero = std::find(std::begin(kHeroClass), std::end(kHeroClass), int32_t(word(rdram, player + kClass)));
+            if (slot >= 4 || race >= uint32_t(kClasses) || hero == std::end(kHeroClass))
+                return 0;
+            const con::mods::Class *own = con::mods::playerClass(rdram, slot);
+            std::u16string name = own ? wide(own->name) : kClassNames[hero - std::begin(kHeroClass)];
+            const std::u16string full = std::u16string(kRaceNames[race]) + u" " + name;
+            if (!own || full.size() <= 22) // the line's room; past it a class of ours stands alone
+                name = full;
+            return ownText(rdram, ctx, rt, name.c_str(), 0, slot * 32);
+        }
+
         void selectionText(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t keyAt = getRegU32(ctx, 4);
@@ -227,7 +270,7 @@ namespace con::race_class
                 return textGetString__FPc_0x1671f8(rdram, ctx, rt);
             const std::string key = text(rdram, keyAt);
             const uint32_t ownHero = kHeroes + own * kHeroSize;
-            const uint32_t shown = kHeroes + static_cast<uint32_t>(g_hero * 2) * kHeroSize + (own & 1u) * kHeroSize;
+            const uint32_t shown = kHeroes + static_cast<uint32_t>(heroOf(g_hero) * 2) * kHeroSize + (own & 1u) * kHeroSize;
             const std::string prefix = text(rdram, word(rdram, ownHero)) + "_";
 
             uint32_t found;
@@ -251,17 +294,22 @@ namespace con::race_class
                 {
                     // The class list in two columns, read across (hero order), where the value and the Sex rows were;
                     // drawn here because the value's fontStart is current. The game's own value line prints nothing.
-                    constexpr int32_t kX = 50, kTop = 57, kColumn = 130, kLine = 17;
-                    uint32_t names[kClasses];
-                    for (int32_t hero = 0; hero < kClasses; ++hero)
-                        if (!(names[hero] = lookup(rdram, ctx, rt, word(rdram, kHeroes + hero * 2 * kHeroSize + kHeroClassName))))
+                    constexpr int32_t kX = 50, kTop = 57, kColumn = 130, kLine = 17, kRows = 5;
+                    uint32_t names[kClasses + con::mods::kMaxClasses];
+                    const int32_t count = picks();
+                    for (int32_t hero = 0; hero < count; ++hero)
+                        if (!(names[hero] = hero < kClasses ? lookup(rdram, ctx, rt, word(rdram, kHeroes + hero * 2 * kHeroSize + kHeroClassName))
+                                                            : ownText(rdram, ctx, rt, nameOf(hero).c_str(), uint32_t(hero) % 3, 60 + uint32_t(hero - kClasses) / 3 * 25)))
                             return textGetString__FPc_0x1671f8(rdram, ctx, rt);
                     const uint32_t colour = word(rdram, getRegU32(ctx, 28) - 0x1068u), alpha = colour & 0xff000000u;
-                    for (int32_t hero = 0; hero < kClasses; ++hero)
-                        con::overlay::print(rdram, ctx, kX + (hero % 2) * kColumn, kTop + (hero / 2) * kLine, names[hero],
-                                            hero == g_hero ? alpha | 0x808080u : alpha | 0x343837u);
-                    // The value printed instead: three blank lines, so the rows below move down to make room.
-                    if (!(found = ownText(rdram, ctx, rt, u"\n\n", 0, 120)))
+                    // The game's own in two columns; a longer list in one that scrolls, as our names can be too wide for two.
+                    const int32_t columns = listColumns(), from = columns == 1 ? std::clamp(g_hero - kRows / 2, 0, count - kRows) : 0;
+                    const int32_t shown = std::min(count, columns * kRows);
+                    for (int32_t i = 0; i < shown; ++i)
+                        con::overlay::print(rdram, ctx, kX + (i % columns) * kColumn, kTop + (i / columns) * kLine, names[from + i],
+                                            from + i == g_hero ? alpha | 0x808080u : alpha | 0x343837u);
+                    // The value printed instead: a blank line per row of the list, so the rows below move down to make room.
+                    if (!(found = ownText(rdram, ctx, rt, std::u16string(size_t((shown - 1) / columns), u'\n').c_str(), 0, 120)))
                         return;
                 }
                 else
@@ -291,8 +339,8 @@ namespace con::race_class
                      (key.ends_with("_description") || key.ends_with("_strengths") || key.ends_with("_weaknesses")))
             {
                 const uint32_t part = key.ends_with("_description") ? 0u : key.ends_with("_strengths") ? 1u : 2u;
-                const char16_t *own16 = g_classStep ? kClassTexts[g_hero][part] : kRaceTexts[own / 2][part];
-                if (!(found = ownText(rdram, ctx, rt, own16, part)))
+                const std::u16string own16 = g_classStep ? textOf(g_hero, part) : kRaceTexts[own / 2][part];
+                if (!(found = ownText(rdram, ctx, rt, own16.c_str(), part)))
                     return textGetString__FPc_0x1671f8(rdram, ctx, rt);
             }
             else if (g_classStep && key.compare(0, prefix.size(), prefix) == 0) // other "bm_..." keys: the shown hero's
@@ -308,6 +356,18 @@ namespace con::race_class
                 textGetString__FPc_0x1671f8(rdram, ctx, rt);
         }
 
+        // Puts back what a playerInit that left mid-call still owes a player.
+        void finishInit(uint8_t *rdram)
+        {
+            for (uint32_t slot = 0; slot < 4; ++slot)
+            {
+                if (g_character[slot] != ~0u)
+                    store(rdram, kPlayersAt + slot * kPlayerSize + kCharacter, std::exchange(g_character[slot], ~0u));
+                if (g_become[slot] >= 0)
+                    con::mods::become(rdram, slot, size_t(std::exchange(g_become[slot], -1)));
+            }
+        }
+
         // playerInit with class `chosen` (-1: the character's own). playerInit uses the character only to derive the
         // class and to store it at +0x54, so it runs with a same-sex character of the chosen class and the real one is
         // put back after: stats, feats and default equipment then all follow the chosen class.
@@ -315,6 +375,9 @@ namespace con::race_class
         {
             const uint32_t slot = getRegU32(ctx, 4), character = getRegU32(ctx, 5);
             const bool proxy = chosen >= 0 && slot < 4 && character < 10;
+            const int32_t own = proxy && chosen >= kClasses ? chosen - kClasses : -1;
+            if (own >= 0)
+                chosen = custom(chosen)->base;
             if (proxy)
                 for (uint32_t hero = 0; hero < kClasses; ++hero)
                     if (kHeroClass[hero] == chosen)
@@ -322,10 +385,10 @@ namespace con::race_class
             playerInit__FiiPcScScScScT2_0x1a1630(rdram, ctx, rt);
             if (!proxy)
                 return;
-            if (ctx->leaving) // the dispatcher finishes the call: put the character back next frame
-                g_character[slot] = character;
-            else
-                store(rdram, kPlayersAt + slot * kPlayerSize + kCharacter, character);
+            g_character[slot] = character;
+            g_become[slot] = own;
+            if (!ctx->leaving) // else the dispatcher finishes the call: the rest next frame
+                finishInit(rdram);
         }
 
         // The player re-made as playerSelectionEnforce makes it (its arguments, from the player's entry), with class
@@ -371,8 +434,6 @@ namespace con::race_class
         constexpr uint32_t kStartStats = 0x422aa8u;                        // by the race's class, four words
         constexpr uint32_t kAcceptGlyph = 0x483f70u, kBackGlyph = 0x483f74u; // the buttons' characters in the font
         constexpr int32_t kStatPoints = 20, kStatMax = 100, kPartyNameMax = 14; // what a panel's width holds
-        constexpr const char16_t *kRaceNames[kClasses] = {u"Barbarian", u"Wood Elf", u"High Elf", u"Erudite", u"Dark Elf"};
-        constexpr const char16_t *kClassNames[kClasses] = {u"Warrior", u"Ranger", u"Cleric", u"Wizard", u"Shadow Knight"};
         // The name keys, ten to a row; below them a row of space, erase and done, each as wide as three.
         constexpr char kGrid[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \b\r";
         constexpr int32_t kGridKeys = sizeof(kGrid) - 1, kGridRow = 10, kGridWords = kGridKeys - 3;
@@ -502,7 +563,7 @@ namespace con::race_class
                 break;
             }
             case Step::Class:
-                m.pick = cycle(m.pick, down, 0, kClasses);
+                m.pick = cycle(m.pick, down, 0, picks());
                 if (pushed & accept)
                     m.step = Step::Stats;
                 else if (pushed & back)
@@ -584,8 +645,6 @@ namespace con::race_class
             }
         }
 
-        std::u16string wide(std::string_view s) { return {s.begin(), s.end()}; }
-
         void drawPanel(uint8_t *rdram, const R5900Context *ctx, uint32_t slot, float x)
         {
             using con::overlay::box;
@@ -642,14 +701,18 @@ namespace con::race_class
                 break;
             }
             case Step::Class:
-                for (int32_t i = 0; i < kClasses; ++i, y += kLine)
+            {
+                constexpr int32_t kRows = 6; // the panel's room; a longer list scrolls
+                const int32_t from = std::clamp(m.pick - kRows / 2, 0, std::max(picks() - kRows, 0));
+                for (int32_t i = from; i < std::min(from + kRows, picks()); ++i, y += kLine)
                 {
                     if (i == m.pick)
                         bar(y);
-                    label(x + kIn, y, kClassNames[i], i == m.pick ? kBright : kDim);
+                    label(x + kIn, y, nameOf(i), i == m.pick ? kBright : kDim);
                 }
-                wrapped(y + 4, kClassTexts[m.pick][0], kGold);
+                wrapped(y + 4, textOf(m.pick, 0), kGold);
                 break;
+            }
             case Step::Stats:
             {
                 constexpr const char16_t *kStats[] = {u"Strength", u"Intelligence", u"Dexterity", u"Stamina"};
@@ -680,7 +743,7 @@ namespace con::race_class
             case Step::Ready:
                 label(x + kIn, y, wide(m.name), kBright);
                 label(x + kIn, y + kLine, kRaceNames[m.hero], kDim);
-                label(x + kIn, y + 2 * kLine, kClassNames[m.pick], kDim);
+                label(x + kIn, y + 2 * kLine, nameOf(m.pick), kDim);
                 label(x + kIn, y + 4 * kLine, u"Waiting...", kGold);
                 break;
             }
@@ -770,7 +833,7 @@ namespace con::race_class
                 while (g_finish < first + count)
                 {
                     const uint32_t slot = g_finish++;
-                    g_chosen[slot] = kHeroClass[g_makers[slot].pick];
+                    g_chosen[slot] = classOf(g_makers[slot].pick);
                     if (!reinit(rdram, ctx, rt, slot, g_chosen[slot]))
                         return true; // left mid-call: the rest next frame
                 }
@@ -788,12 +851,7 @@ namespace con::race_class
         void selectionTask(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             finishTask(rdram);
-            for (uint32_t slot = 0; slot < 4; ++slot)
-                if (g_character[slot] != ~0u)
-                {
-                    store(rdram, kPlayersAt + slot * kPlayerSize + kCharacter, g_character[slot]);
-                    g_character[slot] = ~0u;
-                }
+            finishInit(rdram);
             if (partyTask(rdram, ctx, rt))
                 return;
             // The box's fade-out always ends in Change Appearance (li a1,2 at 0x27b030): after the class step's Accept,
@@ -821,8 +879,8 @@ namespace con::race_class
                 {
                     g_hero = static_cast<int32_t>(character(rdram) / 2);
                     if (player < 4 && g_chosen[player] >= 0) // picked before: start on that class
-                        for (int32_t hero = 0; hero < kClasses; ++hero)
-                            if (kHeroClass[hero] == g_chosen[player])
+                        for (int32_t hero = 0; hero < picks(); ++hero)
+                            if (classOf(hero) == g_chosen[player])
                                 g_hero = hero;
                 }
                 else if (player < 4)
@@ -840,14 +898,15 @@ namespace con::race_class
                 if (!g_confirmed && load<float>(rdram, kFade) == 0.0f)
                 {
                     const uint32_t pushed = repeat & ~g_lastHeld; // +8 is held, not repeat: step once per push
+                    const int32_t count = picks(), across = listColumns();
                     if (pushed & kLeft)
-                        g_hero = (g_hero + kClasses - 1) % kClasses;
+                        g_hero = (g_hero + count - 1) % count;
                     else if (pushed & kRight)
-                        g_hero = (g_hero + 1) % kClasses;
+                        g_hero = (g_hero + 1) % count;
                     else if (pushed & kUp)
-                        g_hero = g_hero >= 2 ? g_hero - 2 : g_hero + 4 - (g_hero % 2 ? 2 : 0); // a column, wrapping
+                        g_hero = g_hero >= across ? g_hero - across : count - 1 - (count - 1 - g_hero) % across; // a column, wrapping
                     else if (pushed & kDown)
-                        g_hero = g_hero + 2 < kClasses ? g_hero + 2 : g_hero % 2;
+                        g_hero = g_hero + across < count ? g_hero + across : g_hero % across;
                     if (pressed & (accept | back))
                     {
                         // Accept: on to Allocate Abilities as the class; Back: Change Appearance again. Fade out as
@@ -858,7 +917,7 @@ namespace con::race_class
                         if (pressed & accept)
                         {
                             g_toAbilities = true;
-                            g_chosen[slot] = kHeroClass[g_hero];
+                            g_chosen[slot] = classOf(g_hero);
                             if (!reinit(rdram, ctx, rt, slot, g_chosen[slot]))
                                 return; // left mid-call: this frame's task is skipped
                         }
@@ -992,7 +1051,19 @@ namespace con::race_class
     }
 
     // The selection box's texts; con::menu's textGetString override calls this in place of the game's.
-    void textGetString(uint8_t *rdram, R5900Context *ctx, Runtime *rt) { selectionText(rdram, ctx, rt); }
+    void textGetString(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+    {
+        uint32_t own = con::mods::text(rdram, getRegU32(ctx, 4));
+        if (!own)
+            own = sheetName(rdram, ctx, rt);
+        if (own)
+        {
+            setReturnU32(ctx, own);
+            ctx->pc = getRegU32(ctx, 31);
+            return;
+        }
+        selectionText(rdram, ctx, rt);
+    }
 
     // Once a frame: the selection texts put back and the racial bonus taken off after calls that left mid-call.
     void frame(uint8_t *rdram, R5900Context *, Runtime *)
@@ -1008,7 +1079,7 @@ namespace con::race_class
         if (const char *value = std::getenv("CON_CLASS"); value && *value)
         {
             const long chosen = std::strtol(value, nullptr, 10);
-            g_forced = chosen >= 0 && chosen < kClasses ? static_cast<int32_t>(chosen) : -1;
+            g_forced = chosen >= 0 && chosen < picks() ? static_cast<int32_t>(chosen) : -1;
         }
         const char *log = std::getenv("CON_RACE_CLASS_LOG");
         g_log = log && *log && *log != '0';

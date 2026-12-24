@@ -2,6 +2,7 @@
 #include "con_cheats.h"
 #include "con_decals.h"
 #include "con_menu.h"
+#include "con_mods.h"
 #include "con_particles.h"
 #include "con_saves.h"
 #include "con_water.h"
@@ -60,7 +61,7 @@ namespace
     constexpr uint32_t kLgReturnZero[] = {
         0x002E6D70u, 0x002E7070u, 0x002E70F8u, 0x002E7138u, 0x002E7188u, 0x002E9098u, 0x002E9550u, 0x002E96B8u,
         0x002E9828u, 0x002E9998u, 0x002E9B08u, 0x002E9BF8u, 0x002E9D70u, 0x002E9EF8u, 0x002EA080u, 0x002EA1C0u,
-        0x002EA380u, 0x002EA448u, 0x002EA520u, 0x002EA5F8u, 0x002EA718u, 0x002EA830u, 0x002EA8F8u, 0x002EA9C0u,
+        0x002EA380u, 0x002EA520u, 0x002EA5F8u, 0x002EA718u, 0x002EA830u, 0x002EA8F8u, 0x002EA9C0u,
         0x002EAA88u, 0x002EAB50u, 0x002EAC18u, 0x002EAD10u, 0x002EAE08u};
 
     void returnFrom(R5900Context *ctx, int32_t value)
@@ -135,6 +136,7 @@ namespace
         con::decals::install(runtime);
         con::camera::install(runtime);
         con::cheats::install(runtime);
+        con::mods::install(runtime);
         con::race_class::install(runtime);
         con::saves::install(runtime);
         con::widescreen::install(runtime);

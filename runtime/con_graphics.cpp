@@ -3,7 +3,9 @@
 #include "con_camera.h"
 #include "con_cheats.h"
 #include "con_guest_call.h"
+#include "con_loot.h"
 #include "con_menu.h"
+#include "con_mods.h"
 #include "con_overlay.h"
 #include "con_saves.h"
 #include "con_particles.h"
@@ -210,6 +212,8 @@ namespace con::graphics
             con::guestcall::frame(rdram, ctx, rt);
             con::widescreen::frame(rdram, ctx, rt);
             con::camera::frame(rdram, ctx, rt);
+            con::mods::frame(rdram, ctx, rt);
+            con::loot::frame(rdram);
             con::world::endFrame(clearColour);
             con::overlay::endFrame(rdram, ctx);
             // Last, and every frame, 2D-only ones too: the frame carries the overlay just published, and the window shows
