@@ -15,10 +15,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace con::overlay
@@ -36,6 +38,8 @@ namespace con::overlay
         constexpr const char *kItemLump = "equipmnt.lmp";
         constexpr int32_t kFrame = -0x3548;
         constexpr uint32_t kPlayerClass = 0x00408654u;
+        constexpr uint32_t kPlayers = 0x00408600u, kPlayerSize = 0x5db0u, kWeight = 0x134u, kMostWeight = 0x138u;
+        constexpr uint32_t kPanels = 0x0046a640u; // where each player's panel is across the screen
         constexpr uint32_t kFontEnd = 0x00172f88u;
         constexpr int32_t kFontsSkipped = -0x1324;
         constexpr int32_t kScreenRed = -0x35c4, kScreenGreen = -0x35c0, kScreenBlue = -0x35bc;
@@ -120,6 +124,13 @@ namespace con::overlay
             return texture;
         }
 
+        // The widescreen margins too.
+        Clip wholeScreen()
+        {
+            const float margin = 320.0f * (con::widescreen::extent() - 1.0f);
+            return {-margin, 0.0f, 640.0f + margin, 448.0f};
+        }
+
         struct Pending
         {
             std::shared_ptr<const bozo::render::Texture> texture;
@@ -185,10 +196,30 @@ namespace con::overlay
             }
         };
 
+        std::vector<Print> *g_record = nullptr;
+        uint32_t g_panels = 0;
+
+        // The fraction of a pixel the game cut off the next piece's place.
+        float g_nudgeX = 0.0f, g_nudgeY = 0.0f;
+        struct Nudge
+        {
+            std::vector<Pending> &queue;
+            const size_t from = queue.size();
+            ~Nudge()
+            {
+                const float x = std::exchange(g_nudgeX, 0.0f), y = std::exchange(g_nudgeY, 0.0f);
+                if (x != 0.0f || y != 0.0f)
+                    for (size_t i = from; i < queue.size(); ++i)
+                        for (auto &v : queue[i].vertices)
+                            v.x += x, v.y += y;
+            }
+        };
+
         void textureDrawColor(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             const HudEdge edge{g_pending};
-            if (const auto texture = lookUp(rdram, ctx, getRegU32(ctx, 4))) {
+            const Nudge nudge{g_pending};
+            if (const auto texture = g_record ? nullptr : lookUp(rdram, ctx, getRegU32(ctx, 4))) {
                 const float x = float(int32_t(getRegU32(ctx, 5))), y = float(int32_t(getRegU32(ctx, 6)));
                 drawQuad(g_pending, texture, int32_t(getRegU32(ctx, 7)), Clip{}, x, y, x + float(texture->width),
                          y + float(texture->height), 0, 0, 1, 1, getRegU32(ctx, 8));
@@ -199,7 +230,7 @@ namespace con::overlay
         void textureDrawSuperColor(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             const HudEdge edge{g_pending};
-            if (const auto texture = lookUp(rdram, ctx, getRegU32(ctx, 4))) {
+            if (const auto texture = g_record ? nullptr : lookUp(rdram, ctx, getRegU32(ctx, 4))) {
                 const uint32_t stack = getRegU32(ctx, 29);
                 const int32_t scroll = int32_t(gpWord(rdram, ctx, kScissorScroll));
                 Clip clip;
@@ -220,7 +251,7 @@ namespace con::overlay
         void textureDrawFloat(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             const HudEdge edge{g_pending};
-            if (const auto texture = lookUp(rdram, ctx, getRegU32(ctx, 4))) {
+            if (const auto texture = g_record ? nullptr : lookUp(rdram, ctx, getRegU32(ctx, 4))) {
                 const float x = ctx->f[12], y = ctx->f[13];
                 drawQuad(g_pending, texture, int32_t(getRegU32(ctx, 5)), Clip{}, x, y, x + float(texture->width) * ctx->f[14],
                          y + float(texture->height) * ctx->f[15], 0, 0, 1, 1, getRegU32(ctx, 6));
@@ -237,11 +268,37 @@ namespace con::overlay
             ctx->pc = getRegU32(ctx, 31);
         }
 
+        // What the player carries and can carry, under their bars, behind the inventory's scales; yellow from three quarters,
+        // red when it is too much.
+        void weight(const uint8_t *rdram, const R5900Context *ctx, uint32_t player)
+        {
+            const uint32_t at = kPlayers + player * kPlayerSize;
+            const float now = guest<float>(rdram, at + kWeight), most = guest<float>(rdram, at + kMostWeight);
+            char text[48];
+            std::snprintf(text, sizeof text, "%.1f/%d", double(now), int(most));
+            const uint32_t colour = now > most ? 0x803030f0u : now >= most * 0.75f ? 0x8030c0e0u : 0x80a0a0a0u;
+            const float left = float(guest<int32_t>(rdram, kPanels + player * 4u)) + 9.0f; // the panel's own left edge
+            const HudEdge edge{g_pending};
+            label(rdram, ctx, 6, left + 25, 79, std::u16string(text, text + std::strlen(text)), colour, 0.75f);
+            picture(6, icon(Icon::Scales), left, 80, left + 21, 98);
+        }
+
         // shortcut: a runHUD that yields mid-way finishes unflagged (its rest stays in the 4:3 middle), if that shows, flag the resume too.
         void runHud(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
+            const uint32_t player = getRegU32(ctx, 4);
+            const size_t before = g_pending.size();
             g_hud = true;
             runHUD__Fi_0x1c2480(rdram, ctx, rt);
+            if (player < 4u && g_pending.size() > before) {
+                g_panels |= 1u << player;
+                // After a potion or a shot the game shows what is left right under the bars: the weight makes way.
+                if (std::none_of(g_pending.begin() + std::ptrdiff_t(before), g_pending.end(), [](const Pending &piece) {
+                        const float top = piece.vertices.empty() ? 0.0f : piece.vertices[0].y - kOriginY;
+                        return top >= 80.0f && top < 100.0f;
+                    }))
+                    weight(rdram, ctx, player);
+            }
             g_hud = false;
         }
 
@@ -350,7 +407,15 @@ namespace con::overlay
         void fontPrint(uint8_t *rdram, R5900Context *ctx, Runtime *)
         {
             const HudEdge edge{g_fontPending};
+            const Nudge nudge{g_fontPending};
             ctx->pc = getRegU32(ctx, 31);
+            if (g_record) {
+                Print &out = g_record->emplace_back(Print{int32_t(getRegU32(ctx, 4)), int32_t(getRegU32(ctx, 5)), {}, gpWord(rdram, ctx, kFontColour)});
+                const uint32_t text = getRegU32(ctx, 6), count = std::min(getRegU32(ctx, 7), 256u);
+                for (uint32_t i = 0; i < count && guest<uint16_t>(rdram, text + i * 2); ++i)
+                    out.text += char16_t(guest<uint16_t>(rdram, text + i * 2));
+                return;
+            }
             printText(rdram, ctx, int32_t(getRegU32(ctx, 4)), int32_t(getRegU32(ctx, 5)), getRegU32(ctx, 6), getRegU32(ctx, 7),
                       gpWord(rdram, ctx, kFontColour));
         }
@@ -561,17 +626,65 @@ namespace con::overlay
         printText(rdram, ctx, x, top, text, ~0u, colour);
     }
 
-    float label(const uint8_t *rdram, const R5900Context *ctx, int32_t layer, float x, int32_t top, std::u16string_view text, uint32_t colour)
+    float label(const uint8_t *rdram, const R5900Context *ctx, int32_t layer, float x, float top, std::u16string_view text, uint32_t colour, float size)
     {
-        std::vector<Pending> measured;
+        std::vector<Pending> drawn;
         size_t i = 0;
-        return drawText(rdram, ctx, colour ? g_pending : measured, gpWord(rdram, ctx, kSmallFont), layer, Clip{}, x, top,
-                        [&]() -> uint16_t { return i < text.size() ? text[i++] : 0; }, colour);
+        const float width = drawText(rdram, ctx, drawn, gpWord(rdram, ctx, kSmallFont), layer, {-4096.0f, -4096.0f, 4096.0f, 4096.0f}, 0, 0,
+                                     [&]() -> uint16_t { return i < text.size() ? text[i++] : 0; }, colour);
+        if (colour)
+            for (Pending &glyph : drawn) {
+                for (auto &v : glyph.vertices)
+                    v.x = kOriginX + x + (v.x - kOriginX) * size, v.y = kOriginY + top + (v.y - kOriginY) * size;
+                g_pending.push_back(std::move(glyph));
+            }
+        return width * size;
+    }
+
+    void nudge(float x, float y)
+    {
+        g_nudgeX = x;
+        g_nudgeY = y;
+    }
+
+    void record(std::vector<Print> *into) { g_record = into; }
+    bool recording() { return g_record; }
+    uint32_t panels() { return std::exchange(g_panels, 0u); }
+
+    std::shared_ptr<const bozo::render::Texture> icon(Icon which)
+    {
+        static const auto icons = [] {
+            std::vector<std::shared_ptr<const bozo::render::Texture>> out;
+            uint64_t key = 0x49434f4e00000000ull;
+            for (auto &texture : con::textures::fromDisc(con::world::discImage(), "INVENTRY.LMP",
+                                                         {"scale03.tex", "tinyweight.tex", "tinydamage.tex", "tinyblunt.tex", "tinyab.tex"})) {
+                if (texture.rgba.empty()) {
+                    out.push_back(nullptr);
+                    continue;
+                }
+                if (looksStacked(texture))
+                    interleaveFields(texture);
+                for (uint32_t &texel : texture.rgba) // dark bronze, for the menus' black: twice as bright on the world
+                    for (int shift = 0; shift < 24; shift += 8)
+                        texel = (texel & ~(0xffu << shift)) | std::min((texel >> shift & 0xffu) * 2, 0xffu) << shift;
+                texture.key = ++key;
+                texture.version = 1;
+                out.push_back(std::make_shared<bozo::render::Texture>(std::move(texture)));
+            }
+            return out;
+        }();
+        return icons[size_t(which)];
+    }
+
+    void picture(int32_t layer, const std::shared_ptr<const bozo::render::Texture> &texture, float x0, float y0, float x1, float y1, uint32_t colour)
+    {
+        if (texture)
+            drawQuad(g_pending, texture, layer, wholeScreen(), x0, y0, x1, y1, 0, 0, 1, 1, colour);
     }
 
     void box(int32_t layer, float x0, float y0, float x1, float y1, uint32_t colour)
     {
-        drawQuad(g_pending, nullptr, layer, Clip{}, x0, y0, x1, y1, 0, 0, 0, 0, colour);
+        drawQuad(g_pending, nullptr, layer, wholeScreen(), x0, y0, x1, y1, 0, 0, 0, 0, colour);
     }
 
     namespace

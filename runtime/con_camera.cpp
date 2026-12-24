@@ -10,6 +10,7 @@
 #include "con_world.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -24,7 +25,7 @@ namespace con::camera
     namespace
     {
         constexpr uint32_t kDoNormalCam = 0x0026d4d0u, kSetViewCenter = 0x0017b740u;
-        constexpr uint32_t kCastNewStyle = 0x00196c50u, kFindTarget = 0x001a9710u, kProject = 0x00159920u;
+        constexpr uint32_t kCastNewStyle = 0x00196c50u, kFindTarget = 0x001a9710u, kProject = 0x00159920u, kStartDialog = 0x001d2578u;
 
         constexpr uint32_t kCameraPosition = 0x37ee80u, kViewCenter = 0x37ee90u, kCameraObject = 0x484f50u, kCameraMatrix = 0x37ef00u, kViewMatrix = 0x37ef30u;
         constexpr uint32_t kPlayersAt = 0x408600u, kPlayerSize = 0x5db0u, kPlayerObject = 0x5570u, kLocalPlayers = 0x42a3d8u;
@@ -39,8 +40,7 @@ namespace con::camera
         constexpr uint32_t kPosition = 0x10u, kHeading = 0x38u, kCooldown = 0x49eu, kMount = 0x530u,
                            kFree = 0x578u; // 0 in an attack
         // Player fields.
-        constexpr uint32_t kSpellTable = 0x55d8u, kSpellSize = 0x68u, kSkill = 0x20u, kSpells = 16u, kSelected = 0x5c1cu,
-                           kWeapon = 0x5c1eu;
+        constexpr uint32_t kSkill = 0x20u, kWeapon = 0x5c1eu;
 
         constexpr float kHead = 50.0f, kDistance = 125.0f, kSide = 28.0f, kSkin = 12.0f, kNearest = 14.0f;
         constexpr float kNearPlane = 18.0f, kNearWide = 24.0f, kNearHigh = 9.0f; // the picture's nearest plane, half sizes
@@ -60,6 +60,8 @@ namespace con::camera
             bool active = false, crosshair = false, showing = false; // showing: the frame being ended has this camera
             uint32_t object = 0;
             float turn = 0, tilt = 0, pitch = kLevel, distance = kDistance, side = kSide;
+            float rise = 0, back = 0;  // speeds: the focus up, the camera back out
+            int16_t classic = 0;       // the pitch the game's own camera had
             bool resetting = false;
             int32_t drawing = 0; // frames into an attack
         } g;
@@ -183,19 +185,6 @@ namespace con::camera
             return weapon == 4 || weapon == 6;
         }
 
-        // A bow in hand, or an aimed skill on one of the two spell buttons.
-        bool aims(const uint8_t *rdram)
-        {
-            const uint32_t player = kPlayersAt + get<uint32_t>(rdram, kLocalPlayers) * kPlayerSize;
-            if (holdsBow(rdram))
-                return true;
-            for (const uint32_t button : {0u, 1u})
-                if (const uint8_t slot = get<uint8_t>(rdram, player + kSelected + button);
-                    slot < kSpells && aimedSkill(con::mods::original(get<int16_t>(rdram, player + kSpellTable + slot * kSpellSize + kSkill))))
-                    return true;
-            return false;
-        }
-
         int16_t aim(const uint8_t *rdram)
         {
             const Vec from = get<Vec>(rdram, g.object + kPosition), eye = get<Vec>(rdram, kCameraPosition), ahead = axis(rdram, 2);
@@ -216,7 +205,8 @@ namespace con::camera
                 !get<uint32_t>(rdram, gp - kWorld) || get<int8_t>(rdram, gp - kCutscene) ||
                 get<int8_t>(rdram, camera + kScripted) || get<uint32_t>(rdram, object + kMount))
             {
-                g.active = false;
+                if (std::exchange(g.active, false) && get<int16_t>(rdram, camera + kPitch) == int16_t(std::lround(g.pitch)))
+                    put(rdram, camera + kPitch, g.classic);
                 return original(rdram, ctx, rt);
             }
             const Vec head = get<Vec>(rdram, object + kPosition) + Vec{0, 0, kHead};
@@ -224,37 +214,67 @@ namespace con::camera
             const auto off = [&] { const Vec d = head - focus; return std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z); };
             if (!g.active || g.object != object || off() > 200.0f)
             {
-                g = {.active = true, .object = object};
+                const int16_t classic = g.active ? g.classic : get<int16_t>(rdram, camera + kPitch);
+                g = {.active = true, .object = object, .classic = classic};
                 focus = head;
                 put(rdram, camera + kYaw, int16_t(0x4000 - get<int16_t>(rdram, object + kHeading)));
             }
             const Vec moved = head - focus;
-            focus = focus + Vec{moved.x * 0.5f, moved.y * 0.5f, moved.z * 0.25f}; // up and down stairs without a shake
+            // Players go up and down in whole units and steps: the height follows by its speed, so no step shows, 30 behind at most.
+            g.rise += moved.z * 0.16f - g.rise * 0.8f;
+            focus = focus + Vec{moved.x * 0.5f, moved.y * 0.5f, g.rise};
+            focus.z = std::clamp(focus.z, head.z - 30.0f, head.z + 30.0f);
             put(rdram, camera + kTarget, head);
             put(rdram, camera + kFocus, focus);
             look(rdram, ctx, rt, camera, object);
 
-            const int16_t classic = get<int16_t>(rdram, camera + kPitch);
+            // It stays in the camera: talks start from it, and glide back to it.
             put(rdram, camera + kPitch, int16_t(std::lround(g.pitch)));
             view(rdram, ctx, rt, camera, get<Vec>(rdram, kCameraPosition));
             const Vec right = axis(rdram, 0), down = axis(rdram, 1), ahead = axis(rdram, 2);
-            // Into the room at once, back out slowly.
-            const float side = kSide * clear(rdram, ctx, rt, focus, right * kSide, kSkin);
-            const float sideDrawn = (kSide + kSkin) * clearDrawn(focus, right * (kSide + kSkin)) - kSkin;
-            g.side = std::min({side, std::max(sideDrawn, 0.0f), g.side + 1.5f});
+            // The room beside a focus, and behind the shoulder there. The drawn walls end the way too, a skin before them:
+            // straight back, and to the corners of the near plane.
+            const auto beside = [&](Vec from, Vec r) {
+                return std::max(std::min(kSide * clear(rdram, ctx, rt, from, r * kSide, kSkin),
+                                         (kSide + kSkin) * clearDrawn(from, r * (kSide + kSkin)) - kSkin), 0.0f);
+            };
+            const auto behind = [&](Vec from, Vec r, Vec d, Vec a) {
+                constexpr float kPast = kDistance + kSkin;
+                float drawn = clearDrawn(from, a * -kPast);
+                for (const float x : {-kNearWide, kNearWide})
+                    for (const float y : {-kNearHigh, kNearHigh})
+                        drawn = std::min(drawn, clearDrawn(from, r * x + d * y - a * (kPast - kNearPlane)));
+                return std::min(kDistance * clear(rdram, ctx, rt, from, a * -kDistance, kSkin), kPast * drawn - kSkin);
+            };
+            // A wall the player walks or turns into brings the camera in beforehand, a few units a frame, not in one jump.
+            constexpr float kInSide = 2.0f, kIn = 7.0f; // a frame
+            struct Ahead { float frames; Vec focus, right, down, ahead; };
+            std::array<Ahead, 4> soon;
+            for (size_t i = 0; i < soon.size(); ++i)
+            {
+                const float frames = 4.0f * float(i + 1), angle = -g.turn * frames * (3.14159265f / 32768.0f);
+                const float c = std::cos(angle), s = std::sin(angle);
+                const auto turned = [&](Vec v) { return Vec{v.x * c - v.y * s, v.x * s + v.y * c, v.z}; };
+                soon[i] = {frames, focus + Vec{moved.x * 0.5f, moved.y * 0.5f, 0} * frames, turned(right), turned(down), turned(ahead)};
+            }
+            // Into the room in time, back out slowly.
+            const float sideNow = beside(focus, right);
+            float side = sideNow;
+            for (const Ahead &s : soon)
+                side = std::min(side, beside(s.focus, s.right) + s.frames * kInSide * 0.8f);
+            g.side = std::min({std::max(side, g.side - kInSide), sideNow, g.side + 1.5f});
             const Vec shoulderAt = focus + right * g.side;
-            // The drawn walls end the way too, a skin before them: straight back, and to the corners of the near plane.
-            constexpr float kPast = kDistance + kSkin;
-            float drawn = clearDrawn(shoulderAt, ahead * -kPast);
-            for (const float x : {-kNearWide, kNearWide})
-                for (const float y : {-kNearHigh, kNearHigh})
-                    drawn = std::min(drawn, clearDrawn(shoulderAt, right * x + down * y - ahead * (kPast - kNearPlane)));
-            const float distance = std::max(std::min(kDistance * clear(rdram, ctx, rt, shoulderAt, ahead * -kDistance, kSkin),
-                                                     kPast * drawn - kSkin), kNearest);
-            g.distance = std::min(distance, g.distance + 4.0f);
+            // Only a wall straight behind brings it in at once; one at a corner of the picture is there for a few frames.
+            const float distanceNow = std::min(kDistance * clear(rdram, ctx, rt, shoulderAt, ahead * -kDistance, kSkin),
+                                               (kDistance + kSkin) * clearDrawn(shoulderAt, ahead * -(kDistance + kSkin)) - kSkin);
+            float distance = behind(shoulderAt, right, down, ahead);
+            for (const Ahead &s : soon)
+                distance = std::min(distance, behind(s.focus + s.right * g.side, s.right, s.down, s.ahead) + s.frames * kIn * 0.8f);
+            distance = std::max(std::min(std::max(distance, g.distance - std::max(kIn, (g.distance - distance) * 0.25f)), distanceNow), kNearest);
+            g.back = distance > g.distance ? std::min(g.back + 0.2f, 4.0f) : 0.0f;
+            g.distance = std::min(distance, g.distance + g.back);
             view(rdram, ctx, rt, camera, shoulderAt - ahead * g.distance);
-            put(rdram, camera + kPitch, classic);
-            g.crosshair = get<uint32_t>(rdram, camera + kInput) && aims(rdram);
+            g.crosshair = get<uint32_t>(rdram, camera + kInput) != 0;
             // An archer stays on the aim while shooting, against the left stick; no longer than a shot, for a death or a fall.
             g.drawing = get<int32_t>(rdram, object + kFree) ? 0 : g.drawing + 1;
             if (g.drawing > 0 && g.drawing < 60 && holdsBow(rdram))
@@ -279,18 +299,38 @@ namespace con::camera
                 put(rdram, kViewCenter, get<Vec>(rdram, g.object + kPosition) + axis(rdram, 2) * 200.0f);
         }
 
+        // After the calls whose point goes to the picture in whole pixels of the 640x448 screen, for the next icon or text:
+        // the player's, gnomes', Rondo's and NPCs' marks, and the damage numbers.
+        constexpr std::array<uint32_t, 6> kMarks = {0x197778u, 0x1d9560u, 0x2014c4u, 0x201eecu, 0x231d34u, 0x232a94u};
+
         // Numbers, prompts and marks over things in the world are printed where this puts them. The game's camera has
         // nothing behind it; this one does, and those came out mirrored on the picture. They go above it.
         void project(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t out = getRegU32(ctx, 4);
             const bool world = getRegU32(ctx, 5) == kViewMatrix && showing(rdram, getRegU32(ctx, 28));
+            const bool mark = std::find(kMarks.begin(), kMarks.end(), getRegU32(ctx, 31)) != kMarks.end();
             matTransform__FP6Point3P8Matrix44T0_0x159920(rdram, ctx, rt);
             if (world && ctx->f[0] < kNearPlane)
             {
                 put(rdram, out, Vec{0, -1000, 0});
                 ctx->f[0] = 1.0f;
             }
+            if (mark)
+            {
+                const auto rest = [](float v) { return v - std::trunc(v); };
+                const Vec at = get<Vec>(rdram, out);
+                con::overlay::nudge(rest(at.x / ctx->f[0] * 0.5f), rest(at.y / ctx->f[0]));
+            }
+        }
+
+        // Some talks (the king's) leave the camera where it is: high above, but here behind the player's back, who hides the
+        // other one. They get the glide to the usual view that the other talks have.
+        void startDialog(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            if (showing(rdram, getRegU32(ctx, 28)))
+                setRegU32(ctx, 6, 1);
+            DLG_StartDialog__FPcP9DlgPacketii_0x1d2578(rdram, ctx, rt);
         }
 
         void castSpell(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
@@ -367,5 +407,6 @@ namespace con::camera
         runtime.registerFunction(kCastNewStyle, &castSpell);
         runtime.registerFunction(kFindTarget, &findTarget);
         runtime.registerFunction(kProject, &project);
+        runtime.registerFunction(kStartDialog, &startDialog);
     }
 }

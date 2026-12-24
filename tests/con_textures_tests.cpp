@@ -207,6 +207,10 @@ namespace
         check(con::textures::decodeLump(ram.data(), address, out), "a 4-bit lump texture decodes");
         check(out.width == 4 && out.height == 2 && out.rgba[0] == 0x80112233u && out.rgba[1] == 0x80445566u, "low nibble first");
 
+        const std::vector<uint8_t> file(ram.begin() + address, ram.begin() + address + 0x80 + std::ptrdiff_t(packet.size()));
+        check(con::textures::decodeLump(file.data(), 0, out, file.size()), "the same from a file of just that length");
+        check(!con::textures::decodeLump(file.data(), 0, out, file.size() - 1), "a file cut short is refused");
+
         put<uint16_t>(ram, address + 0xa, 0xa7fb);
         put<uint32_t>(ram, address + 0x10, address + 0x80);
         check(con::textures::decodeLump(ram.data(), address, out), "a relocated pointer is absolute");

@@ -1026,6 +1026,12 @@ namespace con::race_class
         void findResource(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
             const uint32_t caller = getRegU32(ctx, 31);
+            if (con::overlay::recording()) // nothing is drawn: a menu's pictures are not loaded for it
+            {
+                setReturnU32(ctx, 0);
+                ctx->pc = caller;
+                return;
+            }
             if (caller == kDrawnIdleNew || caller == kDrawnIdleReset)
             {
                 // v0 is the character's table; s2 or s1, times 8, the row of the player's style in it.

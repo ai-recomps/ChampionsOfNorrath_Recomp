@@ -29,7 +29,10 @@ namespace con::textures
     };
 
     // A lump's texture as the game holds it in memory: its 0x80-byte header, then the upload the file stores.
-    bool decodeLump(const uint8_t *rdram, uint32_t address, bozo::render::Texture &out);
+    bool decodeLump(const uint8_t *rdram, uint32_t address, bozo::render::Texture &out, size_t bytes = 0x2000000);
+    // Textures of a lump file (BG/DATA/<file>) straight from the disc image, for those the game does not keep in memory; one
+    // it cannot read is empty.
+    std::vector<bozo::render::Texture> fromDisc(const std::string &image, const std::string &file, const std::vector<std::string> &names);
 
     uint64_t lumpKey(const uint8_t *rdram, uint32_t address);
     uint32_t findResource(const uint8_t *rdram, uint32_t gp, const char *lumpName, const char *name);

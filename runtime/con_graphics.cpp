@@ -213,7 +213,7 @@ namespace con::graphics
             con::widescreen::frame(rdram, ctx, rt);
             con::camera::frame(rdram, ctx, rt);
             con::mods::frame(rdram, ctx, rt);
-            con::loot::frame(rdram);
+            con::loot::frame(rdram, ctx, rt);
             con::world::endFrame(clearColour);
             con::overlay::endFrame(rdram, ctx);
             // Last, and every frame, 2D-only ones too: the frame carries the overlay just published, and the window shows

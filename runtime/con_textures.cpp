@@ -509,11 +509,12 @@ namespace con::textures
         return hash;
     }
 
-    bool decodeLump(const uint8_t *rdram, uint32_t address, bozo::render::Texture &out)
+    bool decodeLump(const uint8_t *rdram, uint32_t address, bozo::render::Texture &out, size_t bytes)
     {
         static const std::array<uint8_t, 256> blockTexels = makeBlockTexels();
-        Bytes memory{rdram, kRamBytes};
-        address &= kRamBytes - 1;
+        Bytes memory{rdram, bytes};
+        if (bytes == kRamBytes)
+            address &= kRamBytes - 1;
         if (!memory.has(address, 0x40))
             return false;
         const uint32_t width = memory.u16(address), height = memory.u16(size_t(address) + 2);
@@ -592,6 +593,29 @@ namespace con::textures
             }
         }
         return true;
+    }
+
+    std::vector<bozo::render::Texture> fromDisc(const std::string &image, const std::string &file, const std::vector<std::string> &names)
+    {
+        std::vector<bozo::render::Texture> textures(names.size());
+        bozo::libs::DiscImage disc;
+        std::string error;
+        uint32_t sector = 0, size = 0;
+        const std::string path = "BG/DATA/" + file;
+        if (!disc.open(image, error) || (!disc.findFile(path, sector, size, 0) && !disc.findFile(path, sector, size, 1)))
+            return textures;
+        const uint32_t sectors = (size + bozo::libs::kSectorBytes - 1) / bozo::libs::kSectorBytes;
+        std::vector<uint8_t> data(size_t(sectors) * bozo::libs::kSectorBytes);
+        if (!disc.read(sector, sectors, data.data()))
+            return textures;
+        const Bytes view{data.data(), data.size()};
+        for (size_t at = 4, i = 0; view.has(at, 12) && i < view.u16(0); at += 12, ++i)
+            for (size_t n = 0; n < names.size(); ++n)
+                if (const size_t name = view.u32(at), bytes = names[n].size() + 1;
+                    view.has(name, bytes) && !std::memcmp(data.data() + name, names[n].c_str(), bytes))
+                    if (!decodeLump(data.data(), view.u32(at + 4), textures[n], data.size()))
+                        textures[n] = {};
+        return textures;
     }
 
     void modelBlend(uint64_t alpha, bozo::render::Texture &texture, bozo::render::Material &material)

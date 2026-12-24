@@ -49,6 +49,22 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc29] - 2026-12-24
+
+Test release.
+
+### Added
+- Standing near loot on the ground shows a small box with its name, weight, damage or armor, attributes and what it asks
+  of you, in red when your character lacks it. It has the frame of the game's own windows and the icons of its menus.
+- The weight you carry and can carry, with the inventory's scales, in line under the health and mana bars: yellow from
+  three quarters, red when it is too much. It makes way while the game shows how many potions or arrows are left.
+- Over-the-shoulder camera: the crosshair is always there, not only for bows and aimed spells.
+
+### Fixed
+- Over-the-shoulder camera: talking to someone shows the talk from the game's own angle instead of from behind your back.
+- Over-the-shoulder camera: the camera no longer jumps at walls and corners, and speech marks, names and numbers over
+  characters no longer shake up and down while you walk.
+
 ## [0.1.0-rc28] - 2026-12-24
 
 Test release.

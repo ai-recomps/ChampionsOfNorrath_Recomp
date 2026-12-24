@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -31,7 +32,27 @@ namespace con::overlay
     // A guest UTF-16 text in the current font and layer (as fontPrint draws it, between fontStart and fontEnd), any colour.
     void print(const uint8_t *rdram, const R5900Context *ctx, int32_t x, int32_t top, uint32_t text, uint32_t colour);
     // Our own text in the game's small font, any time in the frame; its width in pixels (colour 0 only measures).
-    float label(const uint8_t *rdram, const R5900Context *ctx, int32_t layer, float x, int32_t top, std::u16string_view text, uint32_t colour);
+    float label(const uint8_t *rdram, const R5900Context *ctx, int32_t layer, float x, float top, std::u16string_view text, uint32_t colour,
+                float size = 1.0f);
+    // Moves the next game icon or text by this part of a pixel.
+    void nudge(float x, float y);
+    // One text the game prints. While `into` is set its 2D calls draw nothing and their texts go there.
+    struct Print
+    {
+        int32_t x, top;
+        std::u16string text;
+        uint32_t colour;
+    };
+    void record(std::vector<Print> *into);
+    bool recording();
+    // The players whose panel was drawn since the last call, a bit each: none while a menu, talk or scene hides it.
+    uint32_t panels();
+    // One of the menus' small pictures, from the disc: the game keeps them only while a menu is open. Null if there is none.
+    // `colour`: 0x80 leaves the picture as it is, more is brighter; these are drawn for the menus and dark on the world.
+    enum class Icon { Scales, Weight, Damage, Blunt, Armor };
+    std::shared_ptr<const bozo::render::Texture> icon(Icon which);
+    void picture(int32_t layer, const std::shared_ptr<const bozo::render::Texture> &texture, float x0, float y0, float x1, float y1,
+                 uint32_t colour = 0x80ffffffu);
     // A plain rectangle in the 2D list.
     void box(int32_t layer, float x0, float y0, float x1, float y1, uint32_t colour);
 }
