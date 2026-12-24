@@ -119,19 +119,6 @@ namespace con::lights
         return lights;
     }
 
-    uint32_t shade(const Lights &lights, const Vec3 &normal)
-    {
-        Vec3 colour = lights.ambient;
-        for (size_t l = 0; l < 4; ++l) {
-            const float facing = std::max(0.0f, lights.direction[l][0] * normal[0] + lights.direction[l][1] * normal[1] +
-                                                    lights.direction[l][2] * normal[2]);
-            for (uint32_t k = 0; k < 3; ++k)
-                colour[k] += facing * lights.colour[l][k];
-        }
-        const auto channel = [&](uint32_t k) { return uint32_t(std::clamp(colour[k], 0.0f, 255.0f)); };
-        return channel(0) | channel(1) << 8 | channel(2) << 16 | 0x80000000u;
-    }
-
     namespace
     {
         constexpr uint32_t kWorldLightLevel = 0x004f4094u;
@@ -269,64 +256,6 @@ namespace con::lights
             }
         }
         return out;
-    }
-
-    void shade(const ChunkLights &lights, const std::vector<Vec3> &positions, const std::vector<Vec3> &normals,
-               std::vector<uint32_t> &out)
-    {
-        std::array<size_t, 4> used{};
-        size_t count = 0;
-        for (size_t i = 0; i < 4; ++i)
-            if (lights.falloff[i] != 0.0f || lights.reach[i] > 0.0f)
-                used[count++] = i;
-        const auto colour = [&](const std::array<float, 4> &amount, bool lit) {
-            uint32_t rgba = 0;
-            for (uint32_t k = 0; k < 4; ++k) {
-                float v = k < 3 ? lights.base : 128.0f;
-                for (size_t n = 0; n < count; ++n)
-                    v += amount[used[n]] * lights.colour[used[n]][k];
-                int32_t channel = std::min(int32_t(v + (v < 0.0f ? -0.5f : 0.5f)), 255);
-                if (channel < 0)
-                    channel = lit ? 0 : (channel * 2) & 0xff;
-                rgba |= uint32_t(channel) << (k * 8);
-            }
-            return rgba;
-        };
-        const uint32_t plain = colour({}, false);
-        out.resize(positions.size());
-        for (size_t v = 0; v < positions.size(); ++v) {
-            std::array<float, 4> amount{}, distance{};
-            std::array<Vec3, 4> towards{};
-            bool lit = false, reached = false;
-            for (size_t n = 0; n < count; ++n) {
-                const size_t i = used[n];
-                for (uint32_t k = 0; k < 3; ++k) {
-                    towards[i][k] = lights.position[i][k] - positions[v][k];
-                    distance[i] += towards[i][k] * towards[i][k];
-                }
-                amount[i] = std::max((distance[i] - lights.reach[i]) * lights.falloff[i], 0.0f);
-                lit |= lights.floor[i] < 1.0f && distance[i] < lights.reach[i];
-                reached |= amount[i] > 0.0f;
-            }
-            if (!reached && !lit) {
-                out[v] = plain;
-                continue;
-            }
-            for (size_t n = 0; n < count; ++n) {
-                const size_t i = used[n];
-                if (lit) {
-                    const float length = std::sqrt(distance[i]);
-                    const Vec3 &normal = normals[v];
-                    const float facing = length > 0.0f
-                                             ? (towards[i][0] * normal[0] + towards[i][1] * normal[1] + towards[i][2] * normal[2]) *
-                                                   255.0f / (length * 32768.0f)
-                                             : 0.0f;
-                    amount[i] *= std::min(std::max(facing, lights.floor[i]), 1.0f);
-                }
-                amount[i] = std::min(amount[i], 1.0f);
-            }
-            out[v] = colour(amount, lit);
-        }
     }
 
     bozo::render::KeptLight kept(const ChunkLights &lights)

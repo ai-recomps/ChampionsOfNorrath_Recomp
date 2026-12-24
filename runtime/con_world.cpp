@@ -60,14 +60,12 @@ namespace con::world
             bozo::render::Material material;
             std::array<int32_t, 3> translation{};
             bool late = false;
-            std::vector<std::array<float, 3>> normals;
+            std::array<std::array<float, 3>, 3> axes{}; // an environment mesh's: where its stored normals' x, y and z point
             std::array<float, 3> position{};
             uint32_t lighting = 0;
             bool environment = false;
             std::array<float, 3> low{}, high{}; // of kept->places
             std::array<float, 3> boxLow{}, boxHigh{}; // of vertices
-            std::vector<uint32_t> lit; // an environment mesh's colours
-            con::lights::ChunkLights litBy;
         };
 
         struct Queued
@@ -76,7 +74,6 @@ namespace con::world
             std::shared_ptr<bozo::render::Texture> texture; // instead of the mesh's
             bozo::render::KeptLight light;
             std::array<float, 16> matrix{};
-            std::vector<bozo::render::Vertex> environment;
         };
 
         struct Unpack
@@ -416,12 +413,15 @@ namespace con::world
                 const float a = code & 1 ? -n[0] : n[0], b = code & 2 ? -n[1] : n[1];
                 return {(code & 4 ? b : a) * k, (code & 4 ? a : b) * k, n[2] * k};
             };
-            Normals normals{turn, mesh->environment ? &mesh->normals : nullptr, &mesh->kept->places, &mesh->kept->normals};
+            Normals normals{turn, nullptr, &mesh->kept->places, &mesh->kept->normals};
             decodePacket(rdram, [&](int16_t x, int16_t y, int16_t z, bozo::render::Vertex &v) { place(chunk, x, y, z, v); }, data, data + guest<uint32_t>(rdram, record + 4) * 16, float(source->width),
                          float(source->height), mesh->kept->vertices, normals);
             measure(*mesh);
-            if (mesh->normals.size() != mesh->kept->vertices.size())
-                mesh->environment = false;
+            for (size_t k = 0; k < 3; ++k) {
+                std::array<float, 3> axis{};
+                axis[k] = 1.0f / 127.0f;
+                mesh->axes[k] = turn(axis);
+            }
             for (auto &p : mesh->kept->places)
                 p = {(p[0] + float(chunk.tx)) / 16.0f, (p[1] + float(chunk.ty)) / 16.0f, (p[2] + float(chunk.tz)) / 16.0f};
             if (!mesh->kept->places.empty()) {
@@ -477,29 +477,24 @@ namespace con::world
 
     namespace
     {
-        std::vector<bozo::render::Vertex> environmentVertices(const uint8_t *rdram, uint32_t gp, const Mesh &mesh,
-                                                              const std::array<float, 16> &m)
+        // Where the environment's texture is read (KeptLight::reflect): by the normal as the camera sees it and the place on the screen.
+        void reflect(const uint8_t *rdram, uint32_t gp, const Mesh &mesh, bozo::render::KeptLight &light)
         {
-            float view[9];
-            std::memcpy(view, rdram + kView, sizeof(view));
+            const auto view = guest<std::array<float, 9>>(rdram, kView);
             const float scroll = guest<uint32_t>(rdram, gp + uint32_t(kLevelOptions)) & kScrollingEnvironment
                                      ? float(guest<uint32_t>(rdram, gp + uint32_t(kTick)) & 0x3ffu) * 0.25f
                                      : 0.0f;
-            const float texelU = 1.0f / float(g_environment->width), texelV = 1.0f / float(g_environment->height);
-            std::vector<bozo::render::Vertex> out = mesh.kept->vertices;
-            for (size_t i = 0; i < out.size(); ++i) {
-                auto &v = out[i];
-                const auto &n = mesh.normals[i];
-                const float w = v.x * m[3] + v.y * m[7] + v.z * m[11] + m[15];
-                const float sx = w > 0.0f ? (v.x * m[0] + v.y * m[4] + v.z * m[8] + m[12]) / w : 0.0f;
-                const float sy = w > 0.0f ? (v.x * m[1] + v.y * m[5] + v.z * m[9] + m[13]) / w : 0.0f;
-                const float u = 192.0f + scroll + 6.0f * (n[0] * view[0] + n[1] * view[3] + n[2] * view[6]) + kScreenTerm * (sx + kGsOffset);
-                const float t = 192.0f + 6.0f * (n[0] * view[1] + n[1] * view[4] + n[2] * view[7]) + kScreenTerm * (sy + kGsOffset);
-                v.u = u * texelU;
-                v.v = t * texelV;
-                v.rgba = 0x80808080u;
+            const std::array<float, 2> texel{1.0f / float(g_environment->width), 1.0f / float(g_environment->height)};
+            const std::array<float, 2> middle{192.0f + scroll, 192.0f};
+            light.mirror = true;
+            for (size_t c = 0; c < 2; ++c) {
+                for (size_t k = 0; k < 3; ++k) {
+                    const auto &n = mesh.axes[k];
+                    light.reflect[k][c] = 6.0f * (n[0] * view[c] + n[1] * view[3 + c] + n[2] * view[6 + c]) * texel[c];
+                }
+                light.reflect[3][c] = (middle[c] + kScreenTerm * kGsOffset) * texel[c];
+                light.reflect[3][2 + c] = kScreenTerm * texel[c];
             }
-            return out;
         }
     }
 
@@ -624,15 +619,8 @@ namespace con::world
         std::memcpy(queued.matrix.data(), rdram + kViewProjection, sizeof(queued.matrix));
         const auto lights = con::lights::within(con::lights::forChunk(rdram, getRegU32(ctx, 28), record), slot->low, slot->high);
         queued.light = con::lights::kept(lights);
-        if (slot->environment && environmentTexture(rdram, getRegU32(ctx, 28))) {
-            if (slot->lit.empty() || !(lights == slot->litBy)) {
-                con::lights::shade(lights, slot->kept->places, slot->kept->normals, slot->lit);
-                slot->litBy = lights;
-            }
-            queued.environment = environmentVertices(rdram, getRegU32(ctx, 28), *slot, queued.matrix);
-            for (size_t i = 0; i < slot->lit.size() && i < queued.environment.size(); ++i)
-                queued.environment[i].rgba = slot->lit[i];
-        }
+        if (slot->environment && environmentTexture(rdram, getRegU32(ctx, 28)))
+            reflect(rdram, getRegU32(ctx, 28), *slot, queued.light);
         g_queue.push_back(std::move(queued));
     }
 
@@ -740,7 +728,7 @@ namespace con::world
             for (uint32_t k = 0; k < 3; ++k)
                 near = near && std::min(from[k], from[k] + delta[k]) <= mesh->boxHigh[k] &&
                        std::max(from[k], from[k] + delta[k]) >= mesh->boxLow[k];
-            if (!near)
+            if (!near || !con::camera::crosses(from, delta, mesh->boxLow, mesh->boxHigh))
                 continue;
             const auto &v = mesh->kept->vertices;
             for (size_t i = 0; i + 2 < v.size(); i += 3)
@@ -806,21 +794,21 @@ namespace con::world
                 if ((queued.mesh->late ? Late : solid(*queued.mesh) ? Solid : CutOut) == pass && !queued.mesh->kept->vertices.empty()) {
                     if (!solid(*queued.mesh) && con::camera::fillsMiddle(con::camera::closeCover(queued.matrix, queued.mesh->kept->vertices, queued.mesh->boxLow, queued.mesh->boxHigh)))
                         continue;
-                    if (!queued.environment.empty() && g_environment) {
+                    auto light = queued.light;
+                    if (std::exchange(light.mirror, false) && g_environment) {
                         bozo::render::Material environment;
                         environment.tex0 = g_environment->key;
                         environment.blend = bozo::render::Material::Blend::Opaque;
-                        renderer.draw(environment, queued.matrix.data(), queued.environment.data(), uint32_t(queued.environment.size()),
-                                      g_environment);
+                        renderer.drawKept(environment, queued.matrix.data(), queued.mesh->kept, queued.light, g_environment);
                         auto material = queued.mesh->material;
                         material.blend = bozo::render::Material::Blend::DestinationBySource;
-                        renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, queued.light, queued.mesh->texture);
+                        renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, light, queued.mesh->texture);
                         continue;
                     }
                     auto material = queued.mesh->material;
                     if (queued.texture)
                         material.tex0 = queued.texture->key;
-                    renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, queued.light,
+                    renderer.drawKept(material, queued.matrix.data(), queued.mesh->kept, light,
                                       queued.texture ? queued.texture : queued.mesh->texture);
                 }
             if (pass == CutOut) {

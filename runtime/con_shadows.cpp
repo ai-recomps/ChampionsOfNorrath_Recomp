@@ -97,16 +97,23 @@ namespace con::shadows
         {
             auto texture = std::make_shared<bozo::render::Texture>();
             texture->width = texture->height = kSurface;
-            texture->rgba.assign(kSurface * kSurface, 0x80000000u);
+            texture->rgba.assign(kSurface * kSurface, 0u);
             texture->key = 0x5348414400000000ull | index;
             texture->version = ++g_version;
             return texture;
         }
 
+        // Red, green and blue added at once, each held at 255 and cut to the GS's five bits; `sum`'s low bits are clear.
+        uint32_t added(uint32_t sum, uint32_t texel)
+        {
+            const uint32_t odd = (sum & 0xff00ffu) + (texel & 0xff00ffu), even = (sum >> 8 & 0xffu) + (texel >> 8 & 0xffu);
+            const uint32_t over = odd >> 8 & 0x10001u;
+            return ((odd | over * 0xffu) & 0xf800f8u) | (even > 0xffu ? 0xf800u : (even & 0xf8u) << 8);
+        }
+
         void paint(const uint8_t *rdram, uint32_t header, const std::array<Joint, kMaxJoints> &joints, const float (&m)[9], float dx,
                    float dy, float scale, const Blob &source, std::vector<uint32_t> &out)
         {
-            std::vector<uint32_t> sum(kSurface * kSurface * 3, 0);
             const uint32_t block = header + uint32_t(guest<uint8_t>(rdram, header + 0x24)) * 16u;
             const uint32_t points = std::min<uint32_t>(guest<uint32_t>(rdram, block + 4), 4096u);
             const float k = 1.5f / scale, half = 0.008f / scale;
@@ -127,19 +134,21 @@ namespace con::shadows
                     continue;
                 const int32_t x0 = std::max(int32_t(std::ceil(x - hs)), 0), x1 = std::min(int32_t(std::ceil(x + hs)), int32_t(kSurface));
                 const int32_t y0 = std::max(int32_t(std::ceil(y - hs)), 0), y1 = std::min(int32_t(std::ceil(y + hs)), int32_t(kSurface));
+                if (x0 >= x1)
+                    continue;
+                std::array<uint32_t, kSurface> across;
+                for (int32_t px = x0; px < x1; ++px)
+                    across[size_t(px)] = uint32_t(std::clamp(int32_t(26.0f - (float(px) - (x - hs)) * 22.0f / (2.0f * hs)), 0, int32_t(source.width) - 1));
                 for (int32_t py = y0; py < y1; ++py) {
                     const int32_t tv = std::clamp(int32_t(26.0f - (float(py) - (y - hs)) * 22.0f / (2.0f * hs)), 0, int32_t(source.height) - 1);
-                    for (int32_t px = x0; px < x1; ++px) {
-                        const int32_t tu = std::clamp(int32_t(26.0f - (float(px) - (x - hs)) * 22.0f / (2.0f * hs)), 0, int32_t(source.width) - 1);
-                        const uint32_t texel = source.rgba[size_t(tv) * source.width + size_t(tu)];
-                        uint32_t *dst = &sum[(size_t(py) * kSurface + size_t(px)) * 3];
-                        for (uint32_t c = 0; c < 3; ++c)
-                            dst[c] = std::min<uint32_t>(dst[c] + (texel >> (c * 8) & 0xffu), 255u) & 0xf8u;
-                    }
+                    const uint32_t *texels = &source.rgba[size_t(tv) * source.width];
+                    uint32_t *row = &out[size_t(py) * kSurface];
+                    for (int32_t px = x0; px < x1; ++px)
+                        row[px] = added(row[px], texels[across[size_t(px)]]);
                 }
             }
-            for (size_t i = 0; i < out.size(); ++i)
-                out[i] = sum[i * 3] | sum[i * 3 + 1] << 8 | sum[i * 3 + 2] << 16 | 0x80000000u;
+            for (uint32_t &pixel : out)
+                pixel = (pixel & 0xffffffu) | 0x80000000u;
         }
 
         std::array<float, 4> project(const float (&m)[16], const std::array<float, 3> &p)

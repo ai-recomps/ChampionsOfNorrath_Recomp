@@ -49,6 +49,14 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc32] - 2026-12-24
+
+Test release. Online, use the same version as the people you play with.
+
+### Changed
+- The game needs less of your processor: about a quarter to two fifths less work a frame in the places measured (the ocean floor,
+  the orc caves, busy Faydark, four players). It looks and plays the same.
+
 ## [0.1.0-rc31] - 2026-12-24
 
 Test release. Online, everyone needs this version: it does not play together with older ones.

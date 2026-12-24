@@ -4,6 +4,7 @@
 
 #include "con_camera.h"
 #include "con_lights.h"
+#include "con_simd.h"
 #include "con_world.h"
 #include "con_textures.h"
 
@@ -245,9 +246,16 @@ namespace con::characters
             float t[3];
         };
 
+        // The same by columns, to pose a point with four-lane sums.
+        struct Posing
+        {
+            con::simd::F4 x, y, z, t;
+        };
+
         struct Draw
         {
             std::vector<bozo::render::Vertex> vertices;
+            std::array<float, 3> low{-1e9f, -1e9f, -1e9f}, high{1e9f, 1e9f, 1e9f}; // a box the vertices lie in
             std::shared_ptr<const bozo::render::Texture> texture;
             bozo::render::Material material;
             std::array<float, 16> matrix{};
@@ -436,27 +444,39 @@ namespace con::characters
             const float l = std::sqrt(matrix[k] * matrix[k] + matrix[4 + k] * matrix[4 + k] + matrix[8 + k] * matrix[8 + k]);
             length[k] = l > 0.0f ? 0.99f / l : 0.0f;
         }
-        std::vector<Vec3> posed(model->vertices.size());
-        std::vector<uint32_t> lit(model->vertices.size());
-        std::vector<std::array<float, 2>> reflected(model->vertices.size());
+        using con::simd::F4;
+        std::array<Posing, kMaxJoints> posing;
+        for (size_t j = 0; j < kMaxJoints; ++j) {
+            const Joint &from = joints[j];
+            const auto column = [&](int c) { return F4{from.r[0][c], from.r[1][c], from.r[2][c], 0.0f}; };
+            posing[j] = {column(0), column(1), column(2), F4{from.t[0], from.t[1], from.t[2], 0.0f}};
+        }
+        // Kept from call to call (the game thread's only), not allocated for every model of every frame.
+        static std::vector<F4> posed, shell;
+        static std::vector<uint32_t> lit;
+        static std::vector<std::array<float, 2>> reflected;
+        posed.resize(model->vertices.size());
+        lit.resize(model->vertices.size());
+        reflected.resize(model->vertices.size());
+        const con::lights::Shader shader(lights);
+        const F4 right = con::simd::load4(&matrix[0]), down = con::simd::load4(&matrix[4]), ahead = con::simd::load4(&matrix[8]);
+        const F4 unit = con::simd::load3(length);
+        F4 low = con::simd::all(1e9f), high = con::simd::all(-1e9f);
         for (size_t i = 0; i < model->vertices.size(); ++i) {
             const Skinned &s = model->vertices[i];
-            Vec3 out{}, normal{};
+            F4 out{}, normal{};
             const uint8_t used = s.joints ? s.joints : 1;
             for (uint8_t k = 0; k < used; ++k) {
-                const Joint &j = joints[std::min<uint32_t>(s.joint[k], kMaxJoints - 1)];
+                const Posing &j = posing[std::min<uint32_t>(s.joint[k], kMaxJoints - 1)];
                 const float w = s.joints ? s.weight[k] : 1.0f;
-                for (int row = 0; row < 3; ++row) {
-                    out[size_t(row)] += w * (j.r[row][0] * s.position[0] + j.r[row][1] * s.position[1] +
-                                             j.r[row][2] * s.position[2] + j.t[row]);
-                    normal[size_t(row)] += w * (j.r[row][0] * s.normal[0] + j.r[row][1] * s.normal[1] + j.r[row][2] * s.normal[2]);
-                }
+                out += w * (j.x * s.position[0] + j.y * s.position[1] + j.z * s.position[2] + j.t);
+                normal += w * (j.x * s.normal[0] + j.y * s.normal[1] + j.z * s.normal[2]);
             }
             posed[i] = out;
-            Vec3 camera{};
-            for (uint32_t k = 0; k < 3; ++k)
-                camera[k] = (matrix[k] * normal[0] + matrix[4 + k] * normal[1] + matrix[8 + k] * normal[2]) * length[k];
-            lit[i] = con::lights::shade(lights, camera);
+            low = con::simd::least(low, out);
+            high = con::simd::most(high, out);
+            const F4 camera = (right * normal[0] + down * normal[1] + ahead * normal[2]) * unit;
+            lit[i] = shader(camera);
             reflected[i] = {192.0f + 64.0f * camera[0], 192.0f + 64.0f * camera[1]};
         }
 
@@ -464,6 +484,8 @@ namespace con::characters
         d.texture = texture;
         d.material = painted->material;
         d.matrix = matrix;
+        d.low = {low[0], low[1], low[2]};
+        d.high = {high[0], high[1], high[2]};
         d.vertices.reserve(model->corners.size());
         const float width = float(texture->width), height = float(texture->height);
         for (size_t i = 0; i < model->corners.size(); i += 3) {
@@ -494,6 +516,8 @@ namespace con::characters
             e.material.blendD = 1;
             e.material.blendFix = guest<uint8_t>(rdram, vif + 0x20);
             e.matrix = matrix;
+            e.low = d.low;
+            e.high = d.high;
             for (size_t i = 0; i < model->corners.size(); i += 3) {
                 if (!(shown >> model->meshOfCorner[i] & 1) || !model->corners[i].environment)
                     continue;
@@ -525,17 +549,15 @@ namespace con::characters
                 const uint32_t record = haloDef + uint32_t(layer) * 8u;
                 const uint32_t colour = guest<uint32_t>(rdram, record);
                 const float push = guest<float>(rdram, record + 4) / 32768.0f;
-                std::vector<Vec3> shell(model->vertices.size());
+                shell.resize(model->vertices.size());
                 for (size_t i = 0; i < model->vertices.size(); ++i) {
                     const Skinned &s = model->vertices[i];
                     const Vec3 at{s.position[0] + s.shell[0] * push, s.position[1] + s.shell[1] * push, s.position[2] + s.shell[2] * push};
-                    Vec3 out{};
+                    F4 out{};
                     const uint8_t used = s.joints ? s.joints : 1;
                     for (uint8_t k = 0; k < used; ++k) {
-                        const Joint &j = joints[std::min<uint32_t>(s.joint[k], kMaxJoints - 1)];
-                        const float w = s.joints ? s.weight[k] : 1.0f;
-                        for (int row = 0; row < 3; ++row)
-                            out[size_t(row)] += w * (j.r[row][0] * at[0] + j.r[row][1] * at[1] + j.r[row][2] * at[2] + j.t[row]);
+                        const Posing &j = posing[std::min<uint32_t>(s.joint[k], kMaxJoints - 1)];
+                        out += (s.joints ? s.weight[k] : 1.0f) * (j.x * at[0] + j.y * at[1] + j.z * at[2] + j.t);
                     }
                     shell[i] = out;
                 }
@@ -728,7 +750,7 @@ namespace con::characters
         std::map<std::array<float, 16>, uint64_t> covered; // a creature's parts all have its matrix: the whole of it fades
         for (const Draw &d : g_draws)
             if (!d.background && !background && !d.effect)
-                if (const uint64_t cover = con::camera::closeCover(d.matrix, d.vertices))
+                if (const uint64_t cover = con::camera::closeCover(d.matrix, d.vertices, d.low, d.high))
                     covered[d.matrix] |= cover;
         std::erase_if(covered, [](const auto &c) { return con::camera::solidity(c.second) == 1.0f; });
         // A level's mist and sky first: shells around the camera without a depth. Kelethin lists its gate before them, and they

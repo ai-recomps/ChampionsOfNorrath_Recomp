@@ -756,6 +756,7 @@ namespace con::overlay
             lights.direction[1] = {0.8f, 0.0f, 0.6f};
             lights.colour[1] = {40.0f, 40.0f, 40.0f};
             lights.ambient = {70.0f, 70.0f, 70.0f};
+            const con::lights::Shader shader(lights);
             struct Triangle
             {
                 float depth;
@@ -773,7 +774,7 @@ namespace con::overlay
                     v.x = x + width / 2 + at[0];
                     v.y = y + height / 2 + at[1];
                     v.z = 0.0f;
-                    v.rgba = con::lights::shade(lights, turn(framed(model.normals[i + k])));
+                    v.rgba = shader(con::simd::load3(turn(framed(model.normals[i + k]))));
                     t.depth += at[2];
                 }
                 triangles.push_back(t);

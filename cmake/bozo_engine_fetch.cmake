@@ -20,8 +20,9 @@ set(bozo_engine_tree "${bozo_engine_root}/BozoEngine")
 # until the player says otherwise, and the upscaled copies get a fine grain where the texture has any; and a save replaces the
 # old one only when the game closes the file, all of it written (it was written over in place, 16 KB at a time), and a write
 # the disk refuses is an error to the game, the old save kept; and the level's meshes stay on the GPU and are lit there
-# (Renderer::drawKept). The tag in .release makes a tree unpacked without them be unpacked again.
-set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-12")
+# (Renderer::drawKept); and the recompiled code calls the PS2 float arithmetic optimised (BOZO_OPS_CALLED, con_ops.cpp)
+# instead of building it unoptimised with itself. The tag in .release makes a tree unpacked without them be unpacked again.
+set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-13")
 function(bozo_engine_fix file old new)
     file(READ "${file}" text)
     string(FIND "${text}" "${old}" at)
@@ -461,6 +462,10 @@ if(NOT bozo_engine_have STREQUAL bozo_engine_want)
             Near,   // base + the four colours by distance from `at` to the vertex's place: `at`'s fourth is the squared reach
         } kind = Own;
         float base[4] = {}, at[4][4] = {}, colour[4][4] = {}, falloff[4] = {}, floor[4] = {1, 1, 1, 1};
+        // Reflected surroundings instead of the vertices' texture coordinates: the normal's x, y and z times the first three
+        // (u, v), plus the fourth's first two and its other two times the vertex's place on the screen.
+        bool mirror = false;
+        float reflect[4][4] = {};
     };
 
     struct FrameDraws
@@ -530,6 +535,8 @@ uniform vec4 uLightAt[4];
 uniform vec4 uLightColour[4];
 uniform vec4 uLightFalloff;
 uniform vec4 uLightFloor;
+uniform int uMirror;
+uniform vec4 uReflect[4];
 vec4 lightColour()
 {
     if (uLight == 0)
@@ -576,12 +583,22 @@ uniform int uUseQ;
     vColScreen = vCol;
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+    vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
+]==] [==[
+    vec2 uv = aUv;
+    if (uMirror != 0)
+        uv = uReflect[0].xy * aNormal.x + uReflect[1].xy * aNormal.y + uReflect[2].xy * aNormal.z + uReflect[3].xy +
+             (c.w > 0.0 ? s : vec2(0.0)) * uReflect[3].zw;
+    vUvQ = vec3(vec2(uv.x * uUvMap.x + uUvMap.y, uv.y * uUvMap.z + uUvMap.w) * q, q);
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
 ]==] [==[
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
-        gl::GLint locLight = -1, locLightBase = -1, locLightAt = -1, locLightColour = -1, locLightFalloff = -1, locLightFloor = -1;
+        gl::GLint locLight = -1, locLightBase = -1, locLightAt = -1, locLightColour = -1, locLightFalloff = -1, locLightFloor = -1,
+                   locMirror = -1, locReflect = -1;
         struct Kept
         {
             std::weak_ptr<const KeptMesh> mesh;
@@ -658,6 +675,8 @@ uniform int uUseQ;
             locLightColour = g.GetUniformLocation(shader, "uLightColour");
             locLightFalloff = g.GetUniformLocation(shader, "uLightFalloff");
             locLightFloor = g.GetUniformLocation(shader, "uLightFloor");
+            locMirror = g.GetUniformLocation(shader, "uMirror");
+            locReflect = g.GetUniformLocation(shader, "uReflect");
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
             for (auto &[copy, c] : sharedCopies)
@@ -681,6 +700,9 @@ uniform int uUseQ;
 ]==] [==[
             g.Uniform4fv(gpu.locM, 4, matrix);
             g.Uniform1i(gpu.locLight, batch.kept ? static_cast<int>(batch.light.kind) : 0);
+            g.Uniform1i(gpu.locMirror, batch.kept && batch.light.mirror ? 1 : 0);
+            if (batch.kept && batch.light.mirror)
+                g.Uniform4fv(gpu.locReflect, 4, batch.light.reflect[0]);
             if (batch.kept)
             {
                 gpu.bindKept(batch.kept);
@@ -695,6 +717,66 @@ uniform int uUseQ;
             }
             else
                 g.BindVertexArray(gpu.vao);
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_fpu.h" [==[
+    inline uint32_t expOf(uint32_t x) { return (x >> 23) & 0xFFu; }
+]==] [==[
+#ifdef BOZO_OPS_CALLED
+    // The recompiled code is built without optimisation, where every helper below would be a slow call of its own: it only
+    // declares them, and the port's con_ops.cpp has them optimised.
+    uint32_t expOf(uint32_t x);
+    uint32_t mantOf(uint32_t x);
+    uint32_t hostBits(float f);
+    float hostFloat(uint32_t u);
+    bool isZero(uint32_t x);
+    bool normal(uint32_t x);
+    bool eq(uint32_t a, uint32_t b);
+    bool lt(uint32_t a, uint32_t b);
+    bool le(uint32_t a, uint32_t b);
+    uint32_t add(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t sub(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t mul(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t addNearest(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t subNearest(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t div(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t sqrt(uint32_t x, uint32_t &flags);
+    uint32_t rsqrt(uint32_t a, uint32_t b, uint32_t &flags);
+    uint32_t max(uint32_t a, uint32_t b);
+    uint32_t min(uint32_t a, uint32_t b);
+    uint32_t toInt(uint32_t x);
+    uint32_t fromInt(uint32_t i);
+    uint32_t fromFixed(uint32_t i, int fractionBits);
+    uint32_t toFixed(uint32_t x, int fractionBits);
+#else
+    inline uint32_t expOf(uint32_t x) { return (x >> 23) & 0xFFu; }
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_fpu.h" [==[
+        return toInt((x & ~(0xFFu << 23)) | (static_cast<uint32_t>(e) << 23));
+    }
+]==] [==[
+        return toInt((x & ~(0xFFu << 23)) | (static_cast<uint32_t>(e) << 23));
+    }
+#endif
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_vu0.h" [==[
+    BOZO_NOINLINE void addExact(R5900Context *ctx, Vec &d, Vec s, Vec t, uint32_t dest) { fmac(ctx, d, s, t, dest, addf); }
+]==] [==[
+#ifdef BOZO_OPS_CALLED // (ops_fpu.h)
+    void add(R5900Context *ctx, Vec &d, const Vec &s, const Vec &t, uint32_t dest);
+    void sub(R5900Context *ctx, Vec &d, const Vec &s, const Vec &t, uint32_t dest);
+    void mul(R5900Context *ctx, Vec &d, const Vec &s, const Vec &t, uint32_t dest);
+    void madd(R5900Context *ctx, Vec &d, const Vec &acc, const Vec &s, const Vec &t, uint32_t dest);
+    void msub(R5900Context *ctx, Vec &d, const Vec &acc, const Vec &s, const Vec &t, uint32_t dest);
+    inline void max(Vec &d, Vec s, Vec t, uint32_t dest) { apply(d, s, t, dest, ps2f::max); }
+    inline void mini(Vec &d, Vec s, Vec t, uint32_t dest) { apply(d, s, t, dest, ps2f::min); }
+#else
+    BOZO_NOINLINE void addExact(R5900Context *ctx, Vec &d, Vec s, Vec t, uint32_t dest) { fmac(ctx, d, s, t, dest, addf); }
+]==])
+    bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_vu0.h" [==[
+#undef BOZO_VU0_FAST
+]==] [==[
+#undef BOZO_VU0_FAST
+#endif
 ]==])
     file(WRITE "${bozo_engine_unpack}/${bozo_engine_name}/.release" "${bozo_engine_want}\n")
     file(RENAME "${bozo_engine_unpack}/${bozo_engine_name}" "${bozo_engine_tree}")

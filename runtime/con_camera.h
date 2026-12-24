@@ -50,12 +50,35 @@ namespace con::camera
             return V{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
         };
         const auto dot = [](const V &p, const V &q) { return p[0] * q[0] + p[1] * q[1] + p[2] * q[2]; };
-        const V ab = minus(b, a), ac = minus(c, a), over = cross(delta, ac), to = minus(from, a), side = cross(to, ab);
+        const V ab = minus(b, a), ac = minus(c, a), over = cross(delta, ac), to = minus(from, a);
         const float size = dot(ab, over);
         if (std::fabs(size) < 1e-6f)
             return 1.0f;
-        const float u = dot(to, over) / size, v = dot(delta, side) / size, t = dot(ac, side) / size;
-        return u < 0.0f || v < 0.0f || u + v > 1.0f || t < 0.0f || t > 1.0f ? 1.0f : t;
+        const float u = dot(to, over) / size;
+        if (u < 0.0f || u > 1.0f) // most triangles
+            return 1.0f;
+        const V side = cross(to, ab);
+        const float v = dot(delta, side) / size, t = dot(ac, side) / size;
+        return v < 0.0f || u + v > 1.0f || t < 0.0f || t > 1.0f ? 1.0f : t;
+    }
+    // Whether from..from + delta passes through the box: false only when it surely does not.
+    inline bool crosses(const std::array<float, 3> &from, const std::array<float, 3> &delta, const std::array<float, 3> &low,
+                        const std::array<float, 3> &high)
+    {
+        constexpr float kSlack = 0.01f;
+        float enter = 0.0f, leave = 1.0f;
+        for (uint32_t k = 0; k < 3; ++k) {
+            const float a = low[k] - kSlack - from[k], b = high[k] + kSlack - from[k];
+            if (std::fabs(delta[k]) < 1e-6f) {
+                if (a > 0.0f || b < 0.0f)
+                    return false;
+                continue;
+            }
+            const float x = a / delta[k], y = b / delta[k];
+            enter = std::max(enter, std::min(x, y));
+            leave = std::min(leave, std::max(x, y));
+        }
+        return enter <= leave + 1e-4f;
     }
     // The points of the picture, a bit each of kCoverWide x kCoverHigh, that the triangles cover nearer than `near`. In
     // (x, y, w) the eye is the origin and a point of the picture a straight ray from it.

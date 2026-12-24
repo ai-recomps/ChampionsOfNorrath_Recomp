@@ -89,6 +89,10 @@ add_executable(con-camera-tests tests/con_camera_tests.cpp)
 target_include_directories(con-camera-tests PRIVATE "${CMAKE_SOURCE_DIR}/runtime")
 target_link_libraries(con-camera-tests PRIVATE bozo_port)
 add_test(NAME con-camera-tests COMMAND con-camera-tests)
+add_executable(con-lights-tests tests/con_lights_tests.cpp runtime/con_lights.cpp)
+target_include_directories(con-lights-tests PRIVATE "${CMAKE_SOURCE_DIR}/runtime")
+target_link_libraries(con-lights-tests PRIVATE bozo_render)
+add_test(NAME con-lights-tests COMMAND con-lights-tests)
 add_executable(con-parry-tests tests/con_parry_tests.cpp)
 target_include_directories(con-parry-tests PRIVATE "${CMAKE_SOURCE_DIR}/runtime")
 add_test(NAME con-parry-tests COMMAND con-parry-tests)
@@ -187,6 +191,7 @@ target_link_libraries(con_generated PUBLIC bozo_runtime_headers)
 target_include_directories(con_generated PUBLIC ${gen_dir})
 separate_arguments(CON_GEN_FLAGS UNIX_COMMAND "${CON_GEN_OPT}")
 target_compile_options(con_generated PRIVATE ${CON_GEN_FLAGS} -w)
+target_compile_definitions(con_generated PRIVATE BOZO_OPS_CALLED) # runtime/con_ops.cpp has the arithmetic
 # con_functions.h lists every recompiled function (about 3.4 MB); precompile it and bozo/recomp.h once instead of
 # parsing them in all 33 generated files.
 target_precompile_headers(con_generated PRIVATE "${gen_dir}/con_functions.h")
