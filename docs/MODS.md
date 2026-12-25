@@ -20,7 +20,7 @@ own items and the places of each class's ability tree, read from your disc.
 3. Start the game again.
 
 A line the game cannot use is left out, and the log (in `logs`) says which one and why. **Everyone in an online game
-needs the same `mods.ini`.**
+needs the same `mods.ini`**; with different ones the game does not start.
 
 ## Legendary weapons and armor
 

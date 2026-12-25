@@ -506,6 +506,16 @@ namespace con::mods
         return out;
     }
 
+    // The same for files that play the same: players online compare it. Not for comments or lines left out.
+    inline uint32_t stamp(const File &file, std::string text)
+    {
+        text += write(file);
+        uint32_t hash = 2166136261u;
+        for (const char c : text)
+            hash = (hash ^ uint8_t(c)) * 16777619u;
+        return hash;
+    }
+
     // Written as mods.ini when the player has none. Everything is switched off by its #.
     inline constexpr std::string_view kTemplate = R"(# Your own loot, abilities and classes for Champions of Norrath.
 # Take the # off the lines of an example to use it, or write your own below. Start the game again after a change.

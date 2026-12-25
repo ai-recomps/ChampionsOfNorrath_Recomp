@@ -81,6 +81,10 @@ int main()
           "nothing is lost when the editor saves");
     check(read("").legendaryChance == 1.0 && read("[legendary]\nchance = 0").legendaryChance == 0.0 &&
               !read("[legendary]\npower = 5").errors.empty() && !read("[legendary]\nrarity = 1").errors.empty(), "the Legendary tier's settings");
+    check(stamp(read(""), "1") == stamp(read(std::string(kTemplate)), "1") && stamp(file, "1") == stamp(read("# mine\n" + on), "1"),
+          "comments do not keep players apart");
+    check(stamp(read(""), "1") != stamp(read(""), "2") && stamp(read(""), "1") != stamp(read("[legendary]\nchance = 1.1"), "1") &&
+              stamp(file, "1") != stamp(edited, "1"), "another version or other loot does");
     for (const Form &form : kForms) {
         std::string word(form.word); // every d a 3: attackspeed3, fireburst3,3-3
         for (size_t i = 0; i < word.size(); ++i)

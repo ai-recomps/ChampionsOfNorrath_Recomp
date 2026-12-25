@@ -38,7 +38,8 @@ namespace con::camera
         constexpr uint32_t kPads = 0x34beb8u, kPadSize = 0x58u, kPressed = 0x0cu, kRightX = 0x1cu, kRightY = 0x20u;
         constexpr uint32_t kYawReset = 0x200u;
         // Below gp.
-        constexpr uint32_t kLocalCount = 0x2aa8u, kAlive = 0x2a60u, kReverseYaw = 0x2a90u, kCutscene = 0x36d8u, kWorld = 0x3550u;
+        constexpr uint32_t kLocalCount = 0x2aa8u, kAlive = 0x2a60u, kReverseYaw = 0x2a90u, kCutscene = 0x36d8u, kWorld = 0x3550u,
+                           kOnline = 0x41c7u;
         // Camera fields.
         constexpr uint32_t kTarget = 0x18u, kFocus = 0x24u, kMode = 0x34u, kPad = 0x40u, kLastPad = 0x44u, kInput = 0x60u,
                            kYaw = 0x68u, kPitch = 0x6au, kScripted = 0x16cu;
@@ -82,6 +83,7 @@ namespace con::camera
         struct
         {
             bool active = false, crosshair = false, showing = false; // showing: the frame being ended has this camera
+            bool aims = false; // not online: the others' games know nothing of the crosshair, and would see the shots go elsewhere
             uint32_t object = 0;
             float turn = 0, tilt = 0, pitch = kLevel, distance = kDistance, side = kSide;
             float rise = 0, back = 0;  // speeds: the focus up, the camera back out
@@ -281,7 +283,7 @@ namespace con::camera
             g.heading = aimHeading({shoulderAt.x, shoulderAt.y}, {ahead.x, ahead.y}, {from.x, from.y}, 0.0f, std::max(kFar * free * flat, kNearAim));
         }
 
-        bool ours(uint32_t object) { return g.active && object && object == g.object; }
+        bool ours(uint32_t object) { return g.active && g.aims && object && object == g.object; }
 
         void turnToAim(uint8_t *rdram, uint32_t object)
         {
@@ -301,6 +303,7 @@ namespace con::camera
                     put(rdram, camera + kPitch, g.classic);
                 return original(rdram, ctx, rt);
             }
+            g.aims = !get<int8_t>(rdram, gp - kOnline);
             Vec head = get<Vec>(rdram, object + kPosition);
             head.z = feet::drawnHeight(rdram, ctx, rt, object) + kHead;
             Vec focus = get<Vec>(rdram, camera + kFocus);
@@ -308,7 +311,7 @@ namespace con::camera
             if (!g.active || g.object != object || off() > 200.0f)
             {
                 const int16_t classic = g.active ? g.classic : get<int16_t>(rdram, camera + kPitch);
-                g = {.active = true, .object = object, .classic = classic};
+                g = {.active = true, .aims = g.aims, .object = object, .classic = classic};
                 focus = head;
                 put(rdram, camera + kYaw, int16_t(0x4000 - get<int16_t>(rdram, object + kHeading)));
             }
@@ -368,7 +371,7 @@ namespace con::camera
             g.distance = std::min(distance, g.distance + g.back);
             view(rdram, ctx, rt, camera, shoulderAt - ahead * g.distance);
             takeAim(rdram, ctx, rt, shoulderAt, ahead);
-            g.crosshair = get<uint32_t>(rdram, camera + kInput) != 0 && canShoot(rdram);
+            g.crosshair = g.aims && get<uint32_t>(rdram, camera + kInput) != 0 && canShoot(rdram);
             // An archer stays on the aim while shooting, against the left stick; no longer than a shot, for a death or a fall.
             g.drawing = get<int32_t>(rdram, object + kFree) ? 0 : g.drawing + 1;
             if (g.drawing > 0 && g.drawing < 60 && holdsBow(rdram))

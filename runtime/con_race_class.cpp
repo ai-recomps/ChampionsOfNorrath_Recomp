@@ -13,6 +13,7 @@
 // The selection screen runs playerInit before the box, so the chosen class goes straight into the player record on
 // Accept. CON_CLASS=<0..4, 5 on for mods.ini's> forces one class for every playerInit (testing), CON_RACE_CLASS_LOG=1 logs each one.
 #include "con_functions.h"
+#include "con_guest.h"
 #include "con_mods.h"
 #include "con_name.h"
 #include "con_overlay.h"
@@ -947,9 +948,8 @@ namespace con::race_class
         // regeneration), so the bonus is added around it and taken off again: the saved base stays the game's.
         constexpr uint32_t kBase = 0x78u, kObject = 0x5570u;
         constexpr int32_t kRaceBonus[kClasses][4] = {{2, 0, 0, 3}, {0, 0, 4, 0}, {0, 2, 0, 2}, {0, 4, 0, 0}, {0, 2, 2, 0}};
-        std::vector<std::pair<uint32_t, int32_t>> g_unbonus; // base stats to take the bonus off after a call that left
 
-        void applyBonus(uint8_t *rdram, int32_t sign, bool later)
+        void applyBonus(uint8_t *rdram, int32_t sign)
         {
             for (uint32_t slot = 0; slot < 4; ++slot)
             {
@@ -960,19 +960,16 @@ namespace con::race_class
                     if (const int32_t bonus = kRaceBonus[race][i])
                     {
                         const uint32_t address = record + kBase + i * 4;
-                        if (later)
-                            g_unbonus.emplace_back(address, -bonus);
-                        else
-                            store<int32_t>(rdram, address, load<int32_t>(rdram, address) + sign * bonus);
+                        store<int32_t>(rdram, address, load<int32_t>(rdram, address) + sign * bonus);
                     }
             }
         }
 
         void recompute(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            applyBonus(rdram, 1, false);
-            playerRecomputeAbilityModifiers__Fv_0x1a5480(rdram, ctx, rt);
-            applyBonus(rdram, -1, ctx->leaving); // left mid-call: the dispatcher finishes it, take it off next frame
+            applyBonus(rdram, 1);
+            runThrough(&playerRecomputeAbilityModifiers__Fv_0x1a5480, rdram, ctx, rt);
+            applyBonus(rdram, -1);
         }
 
         // Only Erudites have robe models, and they have no others: anyone else in a robe is drawn with the Erudite ones
@@ -1128,13 +1125,10 @@ namespace con::race_class
         return out;
     }
 
-    // Once a frame: the selection texts put back and the racial bonus taken off after calls that left mid-call.
+    // Once a frame: the selection texts put back after a task that left mid-call.
     void frame(uint8_t *rdram, R5900Context *, Runtime *)
     {
         finishTask(rdram);
-        for (const auto &[address, delta] : g_unbonus)
-            store<int32_t>(rdram, address, load<int32_t>(rdram, address) + delta);
-        g_unbonus.clear();
     }
 
     void install(bozo::port::Registry &runtime)

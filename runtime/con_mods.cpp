@@ -3,6 +3,7 @@
 #include "con_mods.h"
 
 #include "con_functions.h"
+#include "con_guest.h"
 
 #include "bozo/context.h"
 
@@ -282,8 +283,8 @@ namespace con::mods
             const uint32_t out = getRegU32(ctx, 4);
             if (drop(rdram, ctx, out, int32_t(getRegU32(ctx, 6))))
                 return;
-            createRandom__4itemPQ24item11descriptioniiii_0x104440(rdram, ctx, rt);
-            if (!ctx->leaving && getRegU32(ctx, 2)) // 0: it found none
+            runThrough(&createRandom__4itemPQ24item11descriptioniiii_0x104440, rdram, ctx, rt);
+            if (getRegU32(ctx, 2)) // 0: it found none
                 promote(rdram, ctx, rt, out);
         }
 
@@ -292,8 +293,8 @@ namespace con::mods
             const uint32_t out = getRegU32(ctx, 4);
             if (drop(rdram, ctx, out, int32_t(getRegU32(ctx, 6))))
                 return;
-            createNamedRandom__4itemPQ24item11descriptioniii_0x103f28(rdram, ctx, rt);
-            if (!ctx->leaving && getRegU32(ctx, 2)) // 0: it found none
+            runThrough(&createNamedRandom__4itemPQ24item11descriptioniii_0x103f28, rdram, ctx, rt);
+            if (getRegU32(ctx, 2)) // 0: it found none
                 promote(rdram, ctx, rt, out);
         }
 

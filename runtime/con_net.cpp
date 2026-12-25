@@ -18,7 +18,9 @@
 //                        broadcast, 192.168.1.255, is sent to each of them instead); CON_NET_PORT=3000
 //   host/join: CON_NET_RELAY=host:port (tools/relay/relay.py, default port 3001), CON_NET_ROOM=<6-character code> (host:
 //                        made up if empty). The relay gives each client a slot 0-3, and slot n is the game's peer
-//                        10.77.0.(n+1): that is how the game tells its peers apart, so the relay path never sees real addresses.
+//                        10.77.0.(4-n): that is how the game tells its peers apart, so the relay path never sees real addresses.
+//                        The highest address is player 0, who alone may drop a silent player and without whom the others'
+//                        game ends: the host, who has slot 0.
 //   CON_NET_LEVEL=kelethin  the level every peer starts in;  CON_NET_LOG=1  log every sceInet call and its first bytes
 //
 // The game finds its peers by itself: 0xbd3d pings, 0xbd3e start (netStartNetworkGameFrame, 0x12c8f8), then input lockstep.
@@ -31,8 +33,10 @@
 #include "con_net.h"
 
 #include "con_functions.h"
+#include "con_mods.h"
 #include "con_overlay.h"
 #include "con_race_class.h"
+#include "con_release.h"
 
 #include "bozo/context.h"
 #include "bozo/libs/libraries.h"
@@ -146,7 +150,7 @@ namespace con::net
             in_addr me{}, broadcastGuard{};
             std::vector<in_addr> peers;
             Socket sock = kNoSocket;
-            // relay (host / join): the room's slots are the game's peers, 10.77.0.(slot+1)
+            // relay (host / join): the room's slots are the game's peers, 10.77.0.(4-slot)
             bool relay = false;
             Settings cfg;                // what was started last
             std::string error;           // why that start failed
@@ -162,6 +166,7 @@ namespace con::net
             bool chosen = false;    // `mine` is made
             bool playing = false;   // the start packet was taken
             race_class::Choice mine{};
+            Clock::time_point unlike{}; // when someone's game was last seen that would not stay in step with ours
             std::map<uint32_t, race_class::Choice, std::greater<>> known; // by address (key()), in the game's player order
         } g;
 
@@ -254,7 +259,7 @@ namespace con::net
         in_addr virtualIp(int slot)
         {
             in_addr ip;
-            ip.s_addr = htonl((10u << 24) | (77u << 16) | static_cast<uint32_t>(slot + 1));
+            ip.s_addr = htonl((10u << 24) | (77u << 16) | static_cast<uint32_t>(4 - slot));
             return ip;
         }
 
@@ -323,10 +328,13 @@ namespace con::net
 
         // --- the waiting screen's packets ---
         constexpr uint32_t kHere = 0xbd3du, kStart = 0xbd3eu; // the game's, four bytes; ours go on after them
-        constexpr uint8_t kMark[4] = {'C', 'o', 'N', '1'};
         constexpr size_t kHead = 8, kPlayer = 4 + sizeof(race_class::Choice);
         constexpr uint32_t kPeers = 0x4e2280u, kPeerSize = 0x44e0u, kPeerLocal = 0x44d4u, kPeerCount = 0x4194u; // the last gp-relative
         constexpr uint32_t kPadPressed = 0x34bec4u, kCross = 0x40u;
+
+        // After the word: the same only in games that stay in step (another version's rules or another mods.ini's loot do not).
+        uint32_t mark() { return mods::stamp(mods::file(), CON_RELEASE); }
+        bool unlike() { return Clock::now() - g.unlike < std::chrono::seconds(3); } // they call several times a second
 
         uint32_t key(const uint8_t *address) // the game's four bytes, last octet first: it orders players by that, highest first
         {
@@ -359,7 +367,8 @@ namespace con::net
         {
             std::vector<uint8_t> out(kHead);
             std::memcpy(out.data(), &word, 4);
-            std::memcpy(out.data() + 4, kMark, 4);
+            const uint32_t own = mark();
+            std::memcpy(out.data() + 4, &own, 4);
             if (word == kHere)
             {
                 out.insert(out.end(), g.mine.begin(), g.mine.end());
@@ -367,7 +376,7 @@ namespace con::net
             }
             uint32_t pad;
             std::memcpy(&pad, at(rdram, kPadPressed), 4);
-            if (!(pad & kCross) || missing() || !starter() || !g.known.contains(ownKey()) || g.known.size() > 4)
+            if (!(pad & kCross) || missing() || unlike() || !starter() || !g.known.contains(ownKey()) || g.known.size() > 4)
                 return {}; // the game itself would start as soon as it sees two
             for (const auto &[address, choice] : g.known)
             {
@@ -387,11 +396,14 @@ namespace con::net
             std::memcpy(&word, data, 4);
             if (word != kHere && word != kStart)
                 return true;
-            const bool ours = size_t(len) >= kHead && std::memcmp(data + 4, kMark, 4) == 0;
             if (g.playing)
-                return !ours; // the start packet comes eight times
-            if (!ours) // a version from before the character selection
+                return false; // the start packet comes eight times
+            const uint32_t own = mark();
+            if (size_t(len) < kHead || std::memcmp(data + 4, &own, 4) != 0)
+            {
+                g.unlike = Clock::now();
                 return false;
+            }
             const size_t rest = size_t(len) - kHead;
             const auto choice = [&](size_t from) {
                 race_class::Choice c;
@@ -594,7 +606,7 @@ namespace con::net
                     relayData(g.slot, data, len);
                 }
                 else if (g.slot >= 0 && addr[5] == 0 && addr[6] == 77 && addr[7] == 10 && addr[4] >= 1 && addr[4] <= 4)
-                    relayData(addr[4] - 1, data, len);
+                    relayData(4 - addr[4], data, len);
             }
             else if (addr[4] == 255) // the game's LAN broadcast (x.x.x.255): to each configured peer, and back to ourselves like a real LAN
             {
@@ -767,6 +779,8 @@ namespace con::net
                     std::memcpy(&accept, at(rdram, kAcceptGlyph), 4);
                     if (g.relay)
                         centered(180, u"Room " + std::u16string(g.cfg.room.begin(), g.cfg.room.end()));
+                    if (unlike())
+                        centered(230, u"Another player has another version or mods.ini");
                     centered(205, without        ? u"Waiting for " + std::u16string(1, char16_t(u'0' + without)) + u" more to choose a character"
                                   : !starter()   ? u"Waiting for the host to start"
                                   : count < 2    ? u"Waiting for other players"

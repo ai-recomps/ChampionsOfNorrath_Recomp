@@ -48,6 +48,17 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
   itself.
 
+## [0.1.0-rc35] - 2026-12-25
+
+Test release. Online, everyone needs this version.
+
+### Fixed
+- Online: the games no longer drift apart after a rare item drops or a character's abilities are recounted.
+- Online: players with another version or another `mods.ini` are told so on the waiting screen, and the game does not start.
+  Versions up to rc34 cannot play online with this one.
+- Online: a guest who leaves or loses the connection no longer ends the host's game.
+- Online: shooting with the over-the-shoulder camera no longer sets the games apart. There is no crosshair there online.
+
 ## [0.1.0-rc34] - 2026-12-25
 
 Test release. Online, use the same version as the people you play with.
