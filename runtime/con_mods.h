@@ -25,6 +25,7 @@ namespace con::mods
     int32_t original(int32_t skill);
     // The class of ours a player is, else null.
     const Class *playerClass(const uint8_t *rdram, uint32_t slot);
+    const Class *recordClass(const uint8_t *player); // of a player's record, also one in a save
     // Makes a player playerInit has just made as class `index`'s base that class.
     void become(uint8_t *rdram, uint32_t slot, size_t index);
 }

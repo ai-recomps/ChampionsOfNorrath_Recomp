@@ -14,7 +14,8 @@ namespace con::net
         std::string relay;                  // host:port of tools/relay/relay.py; players type it in, none is built in
         std::string me = "127.0.0.1", peers; // LAN: this machine's address, the others' (comma list)
         unsigned port = 3000;               // LAN: the game's port
-        std::string level = "kelethin";
+        std::string level = "kelethin";     // where a new game starts
+        std::string character;              // con_saves.h's id of a saved one; empty: a new one, made on the way
     };
 
     // The user folder net.ini lives in (empty, headless: no file; CON_NET_CONFIG names one).
@@ -24,7 +25,8 @@ namespace con::net
     std::string newRoomCode();
 
     // Going online from the title screen: start(), link() each frame until it is not Connecting (never waits), then
-    // enter() just before the front end's "Start Net Game" item is pressed: character selection, then the game online.
+    // enter() just before the front end's "Start Net Game" item is pressed: character selection (not for a saved
+    // character), then the game online.
     // stop() gives it up.
     enum class Link { Connecting, Ready, Failed };
     void start(const Settings &settings);

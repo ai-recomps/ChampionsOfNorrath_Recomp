@@ -26,18 +26,18 @@ NETWORK_MODE, PEERS = G.GP - 0x41C7, G.GP - 0x4194
 PEER_TABLE, PEER_SIZE = 0x4E2280, 0x44E0
 
 
-def boot(run_dir, name, ini, mods=''):
+def boot(run_dir, name, ini, mods='', arguments=(), least=4):
     path = os.path.join(run_dir, name)
     os.makedirs(path, exist_ok=True)
     with open(os.path.join(path, 'mods.ini'), 'w') as file:
         file.write(mods)
     with open(os.path.join(path, 'net.ini'), 'w') as file:
         file.write(f'{ini}\nrelay=127.0.0.1:{PORT}\n')
-    game = Game(os.environ['CON_DRIVE_EXE'], os.environ['CON_DRIVE_ELF'], os.environ['CON_DRIVE_ISO'], path,
+    game = Game(os.environ['CON_DRIVE_EXE'], os.environ['CON_DRIVE_ELF'], os.environ['CON_DRIVE_ISO'], path, arguments=arguments,
                 environment={'CON_NET_CONFIG': os.path.join(path, 'net.ini'), 'CON_NET': '', 'CON_NET_MODE': '',
                              'CON_MODS': os.path.join(path, 'mods.ini')})
     game.run(360)
-    to_title(game)
+    to_title(game, least)
     assert not game.u8(NETWORK_MODE), f'{name}: online at the title screen'
     online_page(game)
     return game
@@ -94,11 +94,11 @@ def characters(game):
     return [struct.unpack('<2I', game.read(G.PLAYERS + i * G.PLAYER_SIZE + 0x50, 8)) for i in range(game.u32(G.PLAYER_COUNT))]
 
 
-def positions(game, seen):
+def positions(game, seen, count=2):
     for n in range(1500):
         game.pad(ly=20 if n > 700 and (n // 80) % 2 else 128)
         game.run(1)
-        objects = [game.u32(G.PLAYERS + i * G.PLAYER_SIZE + 0x5570) for i in range(2)]
+        objects = [game.u32(G.PLAYERS + i * G.PLAYER_SIZE + 0x5570) for i in range(count)]
         if all(objects):
             seen.add(tuple(game.read(o + 0x10, 12) for o in objects))
 

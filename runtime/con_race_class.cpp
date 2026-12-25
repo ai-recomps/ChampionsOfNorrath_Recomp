@@ -1109,7 +1109,27 @@ namespace con::race_class
         g_chosen[slot] = chosen >= 0 && chosen < picks() ? chosen : -1;
     }
 
-    void enforce(uint8_t *rdram) { store<uint32_t>(rdram, kEnforce, 1u); }
+    Choice choiceOf(const uint8_t *record)
+    {
+        Choice c{};
+        std::memcpy(c.data(), record, 31);
+        uint32_t character, own;
+        std::memcpy(&character, record + kCharacter, 4);
+        std::memcpy(&own, record + kClass, 4);
+        c[32] = uint8_t(character);
+        const auto &classes = con::mods::file().classes;
+        const con::mods::Class *made = con::mods::recordClass(record);
+        c[kSelectionSize] = uint8_t(made ? kClasses + (made - classes.data()) : own);
+        return c;
+    }
+
+    void make(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t slot)
+    {
+        reinit(rdram, ctx, rt, slot, g_chosen[slot]);
+        finishInit(rdram);
+    }
+
+    void enforce(uint8_t *rdram, bool on) { store<uint32_t>(rdram, kEnforce, on ? 1u : 0u); }
 
     std::string describe(const Choice &c)
     {

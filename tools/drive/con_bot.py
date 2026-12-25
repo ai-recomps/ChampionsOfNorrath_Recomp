@@ -80,10 +80,10 @@ def on_title(game):
     return game.u32(SCREEN) == 0 and game.u32(MULTIPLAYER_ROW) == game.u32(OPTIONS_ROW) != 0
 
 
-def to_title(game):
-    """From the pictures at boot to the main menu, with the first pad alone."""
+def to_title(game, least=4):
+    """From the pictures at boot to the main menu, with the first pad alone. It comes sooner (`least` 2) with a save on the card."""
     for n in range(12):
-        if n >= 4 and on_title(game):
+        if n >= least and on_title(game):
             break
         game.press('CROSS' if n % 2 else 'START', 6, 114)
     assert on_title(game), 'no title screen'

@@ -301,7 +301,7 @@ SOURCE_FILES = frozenset({
     'tools/con_overrides_list.py', 'tools/con_irx_images.py',
     'scripts/con_build.py', 'scripts/apply_update.py',
     'tests/con_vu0_tests.cpp', 'tests/con_water_tests.cpp', 'tests/con_textures_tests.cpp',
-    'tests/con_seats_tests.cpp', 'tests/con_camera_tests.cpp', 'tests/con_parry_tests.cpp', 'tests/con_lights_tests.cpp', 'tests/con_feet_tests.cpp', 'tests/con_saves_tests.cpp', 'tests/con_mods_tests.cpp',
+    'tests/con_seats_tests.cpp', 'tests/con_camera_tests.cpp', 'tests/con_parry_tests.cpp', 'tests/con_lights_tests.cpp', 'tests/con_feet_tests.cpp', 'tests/con_saves_tests.cpp', 'tests/con_save_image_tests.cpp', 'tests/con_mods_tests.cpp',
     'BozoEngine/CMakeLists.txt', 'BozoEngine/LICENSE', 'BozoEngine/README.md', 'BozoEngine/.release',
     'BozoEngine/tools/native_pack/ps2_disc.py',
     'BozoEngine/tools/native_irx/relocate.py', 'BozoEngine/tools/native_irx/recompile.py',

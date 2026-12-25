@@ -40,6 +40,7 @@
 #include "con_functions.h"
 #include "con_loot.h"
 #include "con_net.h"
+#include "con_saves.h"
 #include "con_widescreen.h"
 
 #include "bozo/context.h"
@@ -88,7 +89,7 @@ namespace con::menu
 
         // ---- The pages -------------------------------------------------------------------------------------------
         enum Page { Closed, Top, AudioPage, ControlsPage, DisplayPage, GameplayPage, OnlinePage, MultiPage };
-        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Beams, Aspect, Local, Back, Assign, NetMode, NetCode, NetRelay, NetStatus, NetStart };
+        enum Own { Game = 0, Open, Mode, Scale, Size, Smooth, Texture, Contrast, Saturation, Gamma, Glow, Shading, Relief, Sharp, Detail, Camera, Beams, Aspect, Local, Back, Assign, NetCharacter, NetMode, NetCode, NetRelay, NetStatus, NetStart };
         struct Item
         {
             const char *name;
@@ -109,7 +110,7 @@ namespace con::menu
              {"Back", Back, 0}},
             {{"Blood", Game, 8}, {"Camera", Camera, 0}, {"Chat Text", Game, 11}, {"Combat Camera Swivel", Game, 4},
              {"Damage Text", Game, 10}, {"Loot Beams", Beams, 0}, {"Player Markers", Game, 12}, {"Subtitles", Game, 9}, {"Back", Back, 0}},
-            {{"Start", NetStart, 0}, {"Mode", NetMode, 0}, {"Room Code", NetCode, 0}, {"Relay", NetRelay, 0},
+            {{"Start", NetStart, 0}, {"Character", NetCharacter, 0}, {"Mode", NetMode, 0}, {"Room Code", NetCode, 0}, {"Relay", NetRelay, 0},
              {"Status", NetStatus, 0}, {"Back", Back, 0}},
             {{"Local Co-op", Local, 0}, {"Online Multiplayer", Open, OnlinePage}, {"Back", Back, 0}}, // the main menu's Multiplayer
         };
@@ -142,6 +143,7 @@ namespace con::menu
         constexpr const char *kNetModeNames[] = {"Host", "Join", "LAN"};
         constexpr const char kCodeChars[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
         net::Settings g_net;
+        std::vector<saves::Character> g_characters; // in the card's saves, as the page opened
         enum class Go { No, Connecting, Leaving }; // Start was pressed: waiting for the relay, then on the way out of Options
         Go g_go = Go::No;
         enum class Edit { None, Code, Relay };
@@ -155,9 +157,22 @@ namespace con::menu
         int netModeIndex() { for (int i = 0; i < 3; ++i) if (g_net.mode == kNetModes[i]) return i; return 0; }
         void netSave() { net::save(g_net); }
 
+        int netCharacter() // -1: a new one
+        {
+            for (size_t i = 0; i < g_characters.size(); ++i)
+                if (g_characters[i].id == g_net.character)
+                    return int(i);
+            return -1;
+        }
+
         void netChange(Own own, int step)
         {
-            if (own == NetMode) {
+            if (own == NetCharacter) {
+                const int n = int(g_characters.size()) + 1, i = (netCharacter() + 1 + step + n) % n;
+                g_net.character = i ? g_characters[size_t(i - 1)].id : "";
+                netSave();
+            }
+            else if (own == NetMode) {
                 const std::string before = g_net.mode;
                 g_net.mode = kNetModes[(netModeIndex() + step + 3) % 3];
                 if (g_net.mode == "host" && before != "host")
@@ -232,6 +247,10 @@ namespace con::menu
         {
             const bool relayMode = g_net.mode == "host" || g_net.mode == "join";
             switch (own) {
+            case NetCharacter: {
+                const int i = netCharacter();
+                return "Character : " + (i < 0 ? std::string("New") : g_characters[size_t(i)].name);
+            }
             case NetMode: return std::string("Mode : ") + kNetModeNames[netModeIndex()];
             case NetCode:
                 if (!relayMode)
@@ -279,6 +298,9 @@ namespace con::menu
             g_direct = g_direct && (page == OnlinePage || page == MultiPage);
             if (page == OnlinePage) {
                 g_net = net::load();
+                g_characters = saves::characters();
+                if (netCharacter() < 0)
+                    g_net.character.clear(); // that save is gone
                 if (g_net.mode == "host" && g_net.room.empty()) {
                     g_net.room = net::newRoomCode();
                     netSave();
@@ -484,16 +506,16 @@ namespace con::menu
                     if (g_assignBegin)
                         g_assignBegin();
                 }
-                else if (item.own >= NetMode)
+                else if (item.own >= NetCharacter)
                     netChange(item.own, 1);
                 else if (item.own != Game)
                     change(item.own, 1);
                 return;
             }
             if ((bits & (kLeft | kRight)) && item.own != Game && item.own != Open && item.own != Back && item.own != Local && item.own != Assign) {
-                if (item.own == NetMode)
+                if (item.own == NetMode || item.own == NetCharacter)
                     netChange(item.own, (bits & kRight) ? 1 : -1);
-                else if (item.own < NetMode)
+                else if (item.own < NetCharacter)
                     change(item.own, (bits & kRight) ? 1 : -1);
             }
         }
@@ -562,7 +584,7 @@ namespace con::menu
                     return;
                 }
             }
-            if (item.own >= NetMode) {
+            if (item.own >= NetCharacter) {
                 put(text, netLabel(item.own).substr(0, 100));
                 return;
             }

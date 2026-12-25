@@ -392,22 +392,15 @@ namespace con::mods
         // --- Classes ---
         uint32_t record(uint32_t slot) { return kPlayers + slot * kPlayerSize; }
 
-        int32_t rank(const uint8_t *rdram, uint32_t slot, int32_t skill)
+        int32_t rank(const uint8_t *player, int32_t skill) // of a player's record
         {
-            for (uint32_t pair = record(slot) + kRanks, i = 0; i < kRankCount && get<int16_t>(rdram, pair) != -1; ++i, pair += 4)
-                if (get<int16_t>(rdram, pair) == skill)
-                    return get<int16_t>(rdram, pair + 2);
+            for (uint32_t pair = kRanks, i = 0; i < kRankCount && get<int16_t>(player, pair) != -1; ++i, pair += 4)
+                if (get<int16_t>(player, pair) == skill)
+                    return get<int16_t>(player, pair + 2);
             return 0;
         }
 
-        const Class *classOf(const uint8_t *rdram, uint32_t slot)
-        {
-            const int32_t mark = rank(rdram, slot, kMark);
-            for (const Class &c : g_file.classes)
-                if (mark && classMark(c.name) == mark && c.base == get<int32_t>(rdram, record(slot) + kPlayerClass))
-                    return &c;
-            return nullptr;
-        }
+        const Class *classOf(const uint8_t *rdram, uint32_t slot) { return recordClass(rdram + record(slot)); }
 
         // The base class's skill nodes and what the class has there instead, by level as the tree shows them. An ability the
         // tree has already, or an earlier place took, stays out.
@@ -618,6 +611,15 @@ namespace con::mods
             if (skill == int32_t(kPlaces[i]) && g_file.abilities[i].base)
                 return g_file.abilities[i].base;
         return skill;
+    }
+
+    const Class *recordClass(const uint8_t *player)
+    {
+        const int32_t mark = rank(player, kMark);
+        for (const Class &c : g_file.classes)
+            if (mark && classMark(c.name) == mark && c.base == get<int32_t>(player, kPlayerClass))
+                return &c;
+        return nullptr;
     }
 
     const Class *playerClass(const uint8_t *rdram, uint32_t slot) { return classOf(rdram, slot); }

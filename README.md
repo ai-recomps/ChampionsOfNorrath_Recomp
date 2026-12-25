@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc35](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc35), a pre-release with Windows, Linux and
-source packages. rc35 keeps online games in step. rc34 shows the credits after the good ending. rc33 fixes a crash with Legendary items and softens the loot beams. rc32 needs about a quarter to two fifths less processor time. rc31 adds a parry, aims at the crosshair over the shoulder, and lets the graphics card draw and light the levels. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc36](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc36), a pre-release with Windows, Linux and
+source packages. rc36 lets you play online with characters from your saves. rc35 keeps online games in step. rc34 shows the credits after the good ending. rc33 fixes a crash with Legendary items and softens the loot beams. rc32 needs about a quarter to two fifths less processor time. rc31 adds a parry, aims at the crosshair over the shoulder, and lets the graphics card draw and light the levels. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -149,7 +149,7 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc35, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc36, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 
@@ -165,8 +165,12 @@ netcode over native UDP. The modes are:
 - **Join**: enter the host's relay address and room code. The host has to press Start Game first.
 - **LAN**: direct UDP to the machines set in `net.ini` (`me`, `peers`, `port`); no relay and no room code.
 
-Everyone then makes a character on the game's own selection screens. The waiting screen after it lists the characters made so far
-and the room code; once everyone in the room has one, the host starts the game with Cross (A), in Kelethin. Everyone needs the same
+**Character** on the page picks who you play: **New**, or a character from one of your saves. New ones are made on the game's own
+selection screens; a saved one goes straight to the waiting screen, which lists everyone's characters and the room code. Once everyone
+in the room has one, the host starts the game with Cross (A). A host with a saved character goes on in that save: its level, quests and
+difficulty, with the others brought in. With a new one, or one that finished the game, everyone starts in Kelethin (a finished one on the
+next difficulty). Everyone keeps their own level, items and gold. Saving online also works for guests, but their save then holds the
+host's world and quests with their own character first: **save to an empty slot** to keep your own game. Everyone needs the same
 version of the port, and the same `mods.ini` if they use one; otherwise the waiting screen says so and the game does not start. A guest can
 leave or drop out and the others play on; when the host is gone the game ends for everyone. Nobody can join a game that has started.
 Online the over-the-shoulder camera has no crosshair, and shots go where the character faces. If connecting fails the page says why. Back on the first selection
@@ -180,7 +184,8 @@ python3 tools/relay/relay.py --port 3001
 
 `net.ini` in the user folder stores the settings. For tests, `CON_NET_MODE=host|join|lan` goes online at boot without the
 title screen, with `CON_NET_ROOM`, `CON_NET_RELAY`, `CON_NET_ME`, `CON_NET_PEERS`, `CON_NET_PORT` and `CON_NET_LEVEL` over
-`net.ini`; `CON_NET_LOG=1` logs the traffic. `tools/drive/routes/online.py` plays two games through a relay on one machine.
+`net.ini`; `CON_NET_LOG=1` logs the traffic. `tools/drive/routes/online.py` plays two games through a relay on one machine,
+`online_saved.py` two to four with saved characters.
 Online play is early: relay and LAN games were tried with two instances on one machine, and it has not been checked
 over the internet in the latest round.
 

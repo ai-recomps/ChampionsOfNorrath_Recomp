@@ -9,7 +9,12 @@
 // The waiting screen's own packets carry the characters: "I am here" the sender's, "start" everyone's, with the player
 // order, so each peer makes the same players. The host starts with Cross once everyone in the room has a character.
 //
-// Settings: net.ini in the user folder (mode, room, relay, me, peers, port, level; the Online page writes it). Its mode is
+// A saved character skips the selection. Its whole save (con_save_image.h) goes to every other player on the waiting
+// screen: "I am here" names it by its hash, who lacks it asks for its parts, and nobody can start before all have all.
+// The first player's save is the game that goes on, with the others' characters put into it, as the game's own online
+// start did (0x12f214); is that player new, or the save of a finished game, a new one starts with the saved characters.
+//
+// Settings: net.ini in the user folder (mode, room, relay, me, peers, port, level, character; the Online page writes it). Its mode is
 // only what the page offers, it never starts anything by itself.
 // For tests, the environment starts online at boot instead, without the title screen, each variable over net.ini:
 //   CON_NET_MODE=lan|host|join  (CON_NET=1 alone means lan, 0 off)
@@ -33,10 +38,13 @@
 #include "con_net.h"
 
 #include "con_functions.h"
+#include "con_guest.h"
 #include "con_mods.h"
 #include "con_overlay.h"
 #include "con_race_class.h"
 #include "con_release.h"
+#include "con_save_image.h"
+#include "con_saves.h"
 
 #include "bozo/context.h"
 #include "bozo/libs/libraries.h"
@@ -133,6 +141,8 @@ namespace con::net
                            kNetStarted = 0x12f0u;
         constexpr uint32_t kLevelName = 0x34b660u, kPlayerName = 0x484c28u, kStartLevelSource = 0x4838a8u;
         constexpr uint32_t kGuestFrame = 0x100u;
+        // The players' records, the packed ones the game makes for its online start, and (gp-relative) its word for loadRamSlot
+        constexpr uint32_t kPlayers = 0x408600u, kPacked = 0x7e05e0u, kSyncQuestItems = 0x2a5cu;
         // The way through the character selection: the front end's item (after its gameResetGameState call, and the level name it
         // copies), the levels the selection goes to, numPlayers (gp-relative); the waiting screen's print of a peer, the
         // accept button's character in the font
@@ -141,6 +151,19 @@ namespace con::net
 
         using Clock = std::chrono::steady_clock;
         using GuestFunction = void (*)(uint8_t *, R5900Context *, Runtime *);
+
+        struct Member // someone on the waiting screen
+        {
+            race_class::Choice choice{};
+            uint32_t save = 0, size = 0; // the hash of a saved character's packed save (0: a new one) and its size
+            uint32_t have = 0;           // digest() there: what they know of everyone
+        };
+
+        struct Save // of a saved character, ours or on its way here
+        {
+            save_image::Bytes packed, image; // the image once it is whole and right
+            std::vector<bool> got;           // the parts of `packed`
+        };
 
         struct State
         {
@@ -165,9 +188,12 @@ namespace con::net
             bool choosing = false;  // in the character selection
             bool chosen = false;    // `mine` is made
             bool playing = false;   // the start packet was taken
-            race_class::Choice mine{};
+            bool loading = false;   // and someone brings a saved character
+            Member mine{};
             Clock::time_point unlike{}; // when someone's game was last seen that would not stay in step with ours
-            std::map<uint32_t, race_class::Choice, std::greater<>> known; // by address (key()), in the game's player order
+            std::map<uint32_t, Member, std::greater<>> known; // by address (key()), in the game's player order
+            std::map<uint32_t, Save> saves; // by hash
+            Clock::time_point lastAsk{};
         } g;
 
         std::string g_configDir;
@@ -328,7 +354,11 @@ namespace con::net
 
         // --- the waiting screen's packets ---
         constexpr uint32_t kHere = 0xbd3du, kStart = 0xbd3eu; // the game's, four bytes; ours go on after them
-        constexpr size_t kHead = 8, kPlayer = 4 + sizeof(race_class::Choice);
+        constexpr uint32_t kAsk = 0xc0a5u, kPart = 0xc0a6u; // ours alone: parts of a save wanted, one of them
+        constexpr size_t kHead = 8, kPlayer = 4 + sizeof(race_class::Choice) + 4, kHereSize = sizeof(race_class::Choice) + 12;
+        constexpr size_t kPartSize = 1024, kAskParts = 24, kPartHead = kHead + 6; // the save's hash and the part's number
+        constexpr auto kAskEvery = std::chrono::milliseconds(150);
+        constexpr uint32_t kPackedMost = save_image::kSize + save_image::kSize / 0x4000u + 64u;
         constexpr uint32_t kPeers = 0x4e2280u, kPeerSize = 0x44e0u, kPeerLocal = 0x44d4u, kPeerCount = 0x4194u; // the last gp-relative
         constexpr uint32_t kPadPressed = 0x34bec4u, kCross = 0x40u;
 
@@ -362,27 +392,151 @@ namespace con::net
         }
         bool starter() { return !g.relay || g.slot == std::countr_zero(g.mask); } // the host, or whoever is left first
 
+        std::string printable(const std::string &s)
+        {
+            std::string out = s;
+            for (char &c : out)
+                if (c < 32 || c > 126)
+                    c = '?';
+            return out;
+        }
+
+        std::string describe(const Member &m)
+        {
+            const auto save = g.saves.find(m.save);
+            const bool whole = m.save && save != g.saves.end() && !save->second.image.empty();
+            return printable(race_class::describe(m.choice)) +
+                   (whole ? ", level " + std::to_string(save_image::record(save->second.image, 0)[save_image::kRank]) : "");
+        }
+
+        // The same number for everyone who knows of the same players and has all their saves; 0 while one is missing.
+        uint32_t digest()
+        {
+            save_image::Bytes all;
+            for (const auto &[address, member] : g.known)
+            {
+                if (member.save && g.saves[member.save].image.empty())
+                    return 0;
+                for (const uint32_t n : {address, member.save})
+                    for (int shift = 0; shift < 32; shift += 8)
+                        all.push_back(uint8_t(n >> shift));
+            }
+            return std::max(save_image::hash(all), 1u);
+        }
+
+        bool shared() // everyone has what they need to start
+        {
+            const uint32_t own = digest();
+            return own && std::all_of(g.known.begin(), g.known.end(), [&](const auto &m) { return m.first == ownKey() || m.second.have == own; });
+        }
+
+        void append(std::vector<uint8_t> &out, uint32_t n) { out.insert(out.end(), reinterpret_cast<uint8_t *>(&n), reinterpret_cast<uint8_t *>(&n) + 4); }
+
+        std::vector<uint8_t> head(uint32_t word)
+        {
+            std::vector<uint8_t> out;
+            append(out, word), append(out, mark());
+            return out;
+        }
+
+        void sendOne(const void *data, uint32_t len, in_addr ip, uint16_t port);
+
+        void sendTo(uint32_t address, const std::vector<uint8_t> &data) // one other player
+        {
+            if (g.relay)
+                return relayData(4 - int(address >> 24), data.data(), uint32_t(data.size()));
+            in_addr ip;
+            const uint8_t octets[4] = {uint8_t(address), uint8_t(address >> 8), uint8_t(address >> 16), uint8_t(address >> 24)};
+            std::memcpy(&ip.s_addr, octets, 4);
+            sendOne(data.data(), uint32_t(data.size()), ip, g.port);
+        }
+
+        void askForSaves() // the first parts still missing of each, again and again: what gets lost is asked for again
+        {
+            if (Clock::now() - g.lastAsk < kAskEvery)
+                return;
+            g.lastAsk = Clock::now();
+            for (const auto &[address, member] : g.known)
+            {
+                if (!member.save)
+                    continue;
+                Save &save = g.saves[member.save];
+                if (!save.image.empty())
+                    continue;
+                if (save.packed.size() != member.size)
+                    save.packed.assign(member.size, 0), save.got.assign((member.size + kPartSize - 1) / kPartSize, false);
+                std::vector<uint8_t> ask = head(kAsk);
+                append(ask, member.save);
+                for (size_t i = 0, n = 0; i < save.got.size() && n < kAskParts; ++i)
+                    if (!save.got[i])
+                        ask.push_back(uint8_t(i)), ask.push_back(uint8_t(i >> 8)), ++n;
+                sendTo(address, ask);
+            }
+        }
+
+        // The two packets the game does not know, with this game's mark, from another player. shortcut: what a save's
+        // levels hold is not checked beyond its sizes; it is a friend's save, and a bad one can only stop the game.
+        void savePacket(uint32_t word, const uint8_t *data, size_t len, uint32_t address)
+        {
+            if (len < kHead + 4)
+                return;
+            const uint32_t hash = save_image::get<uint32_t>(data + kHead);
+            const auto found = g.saves.find(hash);
+            if (found == g.saves.end())
+                return;
+            Save &save = found->second;
+            if (word == kAsk)
+            {
+                if (hash != g.mine.save)
+                    return;
+                for (size_t at = kHead + 4, n = 0; at + 2 <= len && n < kAskParts; at += 2, ++n)
+                {
+                    const size_t from = save_image::get<uint16_t>(data + at) * kPartSize;
+                    if (from >= save.packed.size())
+                        continue;
+                    std::vector<uint8_t> part = head(kPart);
+                    part.insert(part.end(), data + kHead, data + kHead + 4);
+                    part.insert(part.end(), data + at, data + at + 2);
+                    part.insert(part.end(), save.packed.begin() + long(from), save.packed.begin() + long(std::min(from + kPartSize, save.packed.size())));
+                    sendTo(address, part);
+                }
+                return;
+            }
+            const size_t part = len >= kPartHead ? save_image::get<uint16_t>(data + kHead + 4) : save.got.size(), from = part * kPartSize;
+            if (!save.image.empty() || part >= save.got.size() || save.got[part] || len - kPartHead != std::min(kPartSize, save.packed.size() - from))
+                return;
+            std::memcpy(save.packed.data() + from, data + kPartHead, len - kPartHead);
+            save.got[part] = true;
+            if (std::find(save.got.begin(), save.got.end(), false) != save.got.end())
+                return;
+            auto image = save_image::hash(save.packed) == hash ? save_image::unpack(save.packed) : std::nullopt;
+            std::fprintf(stderr, "[con:net] a saved character of %zu bytes %s\n", save.packed.size(), image ? "arrived" : "is damaged");
+            if (image)
+                save.image = std::move(*image);
+            else
+                save.got.assign(save.got.size(), false);
+        }
+
         // What goes out for one of the game's two packets; empty: not now.
         std::vector<uint8_t> outgoing(uint8_t *rdram, uint32_t word)
         {
-            std::vector<uint8_t> out(kHead);
-            std::memcpy(out.data(), &word, 4);
-            const uint32_t own = mark();
-            std::memcpy(out.data() + 4, &own, 4);
+            std::vector<uint8_t> out = head(word);
             if (word == kHere)
             {
-                out.insert(out.end(), g.mine.begin(), g.mine.end());
+                out.insert(out.end(), g.mine.choice.begin(), g.mine.choice.end());
+                append(out, g.mine.save), append(out, g.mine.size), append(out, digest());
                 return out;
             }
             uint32_t pad;
             std::memcpy(&pad, at(rdram, kPadPressed), 4);
-            if (!(pad & kCross) || missing() || unlike() || !starter() || !g.known.contains(ownKey()) || g.known.size() > 4)
+            if (!(pad & kCross) || missing() || unlike() || !starter() || !g.known.contains(ownKey()) || g.known.size() > 4 || !shared())
                 return {}; // the game itself would start as soon as it sees two
-            for (const auto &[address, choice] : g.known)
+            for (const auto &[address, member] : g.known)
             {
                 for (int shift = 24; shift >= 0; shift -= 8)
                     out.push_back(uint8_t(address >> shift));
-                out.insert(out.end(), choice.begin(), choice.end());
+                out.insert(out.end(), member.choice.begin(), member.choice.end());
+                append(out, member.save);
             }
             return out;
         }
@@ -394,7 +548,8 @@ namespace con::net
             if (!g.chosen || len < 4)
                 return true;
             std::memcpy(&word, data, 4);
-            if (word != kHere && word != kStart)
+            const bool ours = word == kAsk || word == kPart;
+            if (word != kHere && word != kStart && !ours)
                 return true;
             if (g.playing)
                 return false; // the start packet comes eight times
@@ -402,6 +557,11 @@ namespace con::net
             if (size_t(len) < kHead || std::memcmp(data + 4, &own, 4) != 0)
             {
                 g.unlike = Clock::now();
+                return false;
+            }
+            if (ours)
+            {
+                savePacket(word, data, size_t(len), address);
                 return false;
             }
             const size_t rest = size_t(len) - kHead;
@@ -413,17 +573,27 @@ namespace con::net
             len = 4;
             if (word == kHere)
             {
-                if (rest != sizeof(race_class::Choice))
+                if (rest != kHereSize)
                     return false;
-                g.known[address] = choice(kHead);
+                const uint8_t *more = data + kHead + sizeof(race_class::Choice);
+                const Member m{choice(kHead), save_image::get<uint32_t>(more), save_image::get<uint32_t>(more + 4), save_image::get<uint32_t>(more + 8)};
+                if (m.save && (!m.size || m.size > kPackedMost))
+                    return false;
+                g.known[address] = m;
                 return true;
             }
             const size_t count = rest / kPlayer;
             if (rest % kPlayer || count < 1 || count > 4)
                 return false;
-            std::map<uint32_t, race_class::Choice, std::greater<>> players;
+            std::map<uint32_t, Member, std::greater<>> players;
             for (size_t i = 0; i < count; ++i)
-                players[key(data + kHead + i * kPlayer)] = choice(kHead + i * kPlayer + 4);
+            {
+                const size_t from = kHead + i * kPlayer;
+                Member &m = players[key(data + from)];
+                m.choice = choice(from + 4), m.save = save_image::get<uint32_t>(data + from + kPlayer - 4);
+                if (m.save && (!g.saves.contains(m.save) || g.saves[m.save].image.empty()))
+                    return false; // the starter waits until everyone has them (shared())
+            }
             if (players.size() != count || !players.contains(ownKey()) || !players.contains(address))
                 return false;
             uint32_t slot = 0;
@@ -435,10 +605,12 @@ namespace con::net
                 const uint32_t port = g.port;
                 std::memcpy(peer + 4, &port, 4);
                 peer[kPeerLocal] = who == ownKey();
-                race_class::choose(rdram, slot++, made);
+                race_class::choose(rdram, slot++, made.choice);
             }
             std::memcpy(at(rdram, gp - kPeerCount), &slot, 4);
-            race_class::enforce(rdram);
+            g.known = std::move(players);
+            g.loading = std::any_of(g.known.begin(), g.known.end(), [](const auto &m) { return m.second.save != 0; });
+            race_class::enforce(rdram, !g.loading); // else netStart makes them
             g.playing = true;
             return true;
         }
@@ -454,8 +626,10 @@ namespace con::net
                 closeSocket(g.sock);
             g.sock = kNoSocket;
             g.slot = -1, g.mask = 0, g.refused.clear();
-            g.entering = g.choosing = g.chosen = g.playing = false;
+            g.entering = g.choosing = g.chosen = g.playing = g.loading = false;
+            g.mine = {};
             g.known.clear();
+            g.saves.clear();
         }
 
         // Host names are looked up on a thread of their own: a slow or missing name server must not stop the picture.
@@ -624,17 +798,24 @@ namespace con::net
         {
             if (g.sock == kNoSocket)
                 return ret(ctx, -0x21e);
+            if (g.chosen && !g.playing)
+                askForSaves();
+            uint8_t own[2048]; // ours can be longer than the game's buffer
+            const auto give = [&](int &len) {
+                len = std::min(len, int(std::min<uint32_t>(getRegU32(ctx, 8), sizeof own)));
+                std::memcpy(at(rdram, getRegU32(ctx, 7)), own, size_t(len));
+            };
             if (g.relay)
             {
                 relayKeepalive();
                 int src = 0;
-                uint8_t *data = at(rdram, getRegU32(ctx, 7));
                 int len;
                 do
-                    len = relayRecv(data, getRegU32(ctx, 8), src);
-                while (len >= 0 && !incoming(rdram, getRegU32(ctx, 28), data, len, key(virtualIp(src))));
+                    len = relayRecv(own, sizeof own, src);
+                while (len >= 0 && !incoming(rdram, getRegU32(ctx, 28), own, len, key(virtualIp(src))));
                 if (len < 0)
                     return ret(ctx, -1);
+                give(len);
                 if (const uint32_t out = getRegU32(ctx, 10))
                     toSce(virtualIp(src), at(rdram, out));
                 if (const uint32_t out = getRegU32(ctx, 11))
@@ -650,14 +831,14 @@ namespace con::net
             }
             sockaddr_in from{};
             socklen_t fromLen;
-            uint8_t *data = at(rdram, getRegU32(ctx, 7));
             int n;
             do
                 fromLen = sizeof from,
-                n = static_cast<int>(recvfrom(g.sock, reinterpret_cast<char *>(data), static_cast<int>(getRegU32(ctx, 8)), 0, reinterpret_cast<sockaddr *>(&from), &fromLen));
-            while (n >= 0 && !incoming(rdram, getRegU32(ctx, 28), data, n, key(from.sin_addr)));
+                n = static_cast<int>(recvfrom(g.sock, reinterpret_cast<char *>(own), sizeof own, 0, reinterpret_cast<sockaddr *>(&from), &fromLen));
+            while (n >= 0 && !incoming(rdram, getRegU32(ctx, 28), own, n, key(from.sin_addr)));
             if (n < 0)
                 return ret(ctx, -1);
+            give(n);
             if (const uint32_t out = getRegU32(ctx, 10))
                 toSce(from.sin_addr, at(rdram, out));
             if (const uint32_t out = getRegU32(ctx, 11))
@@ -705,22 +886,112 @@ namespace con::net
             netInit__Fv_0x131170(rdram, ctx, rt);
         }
 
+        void text(uint8_t *rdram, uint32_t address, const std::string &s) { std::memcpy(at(rdram, address), s.c_str(), s.size() + 1); }
+
+        // The players of a game someone brings a saved character to, on every peer alike: as the game's own online start
+        // made them (0x12f214-0x12f558, then gameDeath's MC_LoadRamSlot), and before the level is.
+        void makePlayers(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            const uint32_t gp = getRegU32(ctx, 28);
+            const auto call = [&](GuestFunction function, uint32_t a0) {
+                R5900Context own = *ctx;
+                setRegU32(&own, 29, getRegU32(ctx, 29) - kGuestFrame);
+                setRegU32(&own, 4, a0);
+                runThrough(function, rdram, &own, rt);
+            };
+            std::vector<const save_image::Bytes *> saves; // by player, null: a new character
+            for (const auto &[address, member] : g.known)
+                saves.push_back(member.save ? &g.saves[member.save].image : nullptr);
+            const uint32_t count = uint32_t(saves.size());
+            const save_image::Bytes *world = saves[0] && !save_image::finished(*saves[0]) ? saves[0] : nullptr;
+            const auto live = [&](uint32_t slot) { return at(rdram, kPlayers + slot * save_image::kRecord); };
+
+            put<uint32_t>(rdram, gp - kPlayerCount, count);
+            put<uint32_t>(rdram, gp - kGameDifficulty, 1u);
+            if (saves[0]) // who finished the game goes on to the next difficulty
+                put<uint32_t>(rdram, gp - kGameDifficulty, std::clamp<uint32_t>((*saves[0])[save_image::kDifficulty] + !world, 1u, 3u));
+            for (uint32_t slot = 0; slot < count; ++slot)
+                if (!saves[slot])
+                {
+                    R5900Context own = *ctx;
+                    setRegU32(&own, 29, getRegU32(ctx, 29) - kGuestFrame);
+                    race_class::make(rdram, &own, rt, slot);
+                }
+            if (!world)
+            {
+                for (uint32_t slot = 0; slot < count; ++slot)
+                    if (saves[slot])
+                    {
+                        std::memcpy(live(slot), save_image::record(*saves[slot], 0), save_image::kRecord);
+                        call(&convertIndiciesToPointers__Fi_0x24ffd8, slot);
+                        std::memset(live(slot) + save_image::kObject, 0, 4);
+                    }
+                // A new game: nobody's quests come along, and only the first player's quest items (a finished game's).
+                call(&removeAllQuestsFromLog__Fv_0x1c1b50, 0);
+                static const save_image::Bytes none = [] {
+                    save_image::Bytes r(save_image::kRecord);
+                    std::memcpy(r.data() + save_image::kQuest, "None", 5);
+                    return r;
+                }();
+                for (uint32_t slot = 0; slot < count; ++slot)
+                {
+                    if (saves[slot])
+                        std::memcpy(live(slot) + save_image::kQuest, none.data() + save_image::kQuest, save_image::kQuestBytes);
+                    if (slot)
+                        std::memcpy(live(slot) + save_image::kQuestLog, live(0) + save_image::kQuestLog, save_image::kQuestLogBytes);
+                }
+                call(&inventorySyncQuestItems__Fi_0x1b1208, 0);
+                return;
+            }
+            // The act first: the game empties its save buffer when that changes, and startNewWorld would do so later.
+            text(rdram, kLevelName, save_image::text(world->data(), 20));
+            call(&MC_SetActByLevelName__FPc_0x250c10, kLevelName);
+            save_image::Bytes image = *world;
+            for (uint32_t slot = 1; slot < count; ++slot)
+            {
+                uint8_t *to = image.data() + save_image::kSlots + slot * save_image::kSlot, *record = to + save_image::kPlace;
+                std::memcpy(to, image.data() + save_image::kSlots, save_image::kPlace);
+                if (saves[slot])
+                    std::memcpy(record, save_image::record(*saves[slot], 0), save_image::kRecord);
+                else
+                {
+                    call(&convertPointersToIndicies__Fi_0x24fcb0, slot);
+                    std::memcpy(record, at(rdram, kPacked + slot * save_image::kRecord), save_image::kRecord);
+                }
+                save_image::share(save_image::record(image, 0), record);
+            }
+            std::memcpy(image.data() + save_image::kCount, &count, 4);
+            std::memcpy(image.data() + save_image::kHeaderCount, &count, 2);
+            std::memcpy(at(rdram, save_image::kAddress), image.data(), image.size());
+            put<uint32_t>(rdram, gp - kSyncQuestItems, 1u); // the load gives everyone the first player's quest items
+            call(&loadRamSlot__Fv_0x2598f8, 0);
+        }
+
         // After the waiting screen, before the level is made: the same random numbers on every peer, whatever each did
         // before (libc rand and the game's own seed both drive level generation).
         void netStart(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            bozo::port::libraries(rt).rand.state = 1;
-            put<uint32_t>(rdram, getRegU32(ctx, 28) - kRandomSeed, 0u);
+            const auto seed = [&] {
+                bozo::port::libraries(rt).rand.state = 1;
+                put<uint32_t>(rdram, getRegU32(ctx, 28) - kRandomSeed, 0u);
+            };
+            seed();
+            if (std::exchange(g.loading, false))
+                makePlayers(rdram, ctx, rt), seed();
             netStart__Fv_0x135110(rdram, ctx, rt);
         }
-
-        void text(uint8_t *rdram, uint32_t address, const std::string &s) { std::memcpy(at(rdram, address), s.c_str(), s.size() + 1); }
 
         // "Start Net Game" resets the game just before it makes its players: there it becomes the single-player new game,
         // straight to the selection level (the item copies its level's name, nine bytes, right after).
         void resetGameState(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            if (g.entering && getRegU32(ctx, 31) == kNetItemReset)
+            if (g.entering && getRegU32(ctx, 31) == kNetItemReset && g.mine.save) // nothing to select: on to the waiting screen
+            {
+                const uint32_t gp = getRegU32(ctx, 28);
+                g.entering = false, g.chosen = true;
+                put<uint32_t>(rdram, gp - kNetStarted, 0u);
+            }
+            else if (g.entering && getRegU32(ctx, 31) == kNetItemReset)
             {
                 const uint32_t gp = getRegU32(ctx, 28);
                 g.entering = false, g.choosing = true;
@@ -746,7 +1017,7 @@ namespace con::net
                     stop();
                 else
                 {
-                    g.mine = race_class::choice(rdram);
+                    g.mine.choice = race_class::choice(rdram);
                     g.chosen = true;
                     put<uint8_t>(rdram, gp - kNetworkMode, 1);
                     put<uint8_t>(rdram, gp - kBroadCastStart, 1);
@@ -767,7 +1038,7 @@ namespace con::net
                 std::memcpy(&count, at(rdram, getRegU32(ctx, 28) - kPeerCount), 4);
                 if (row < 4)
                     if (const auto who = g.known.find(key(at(rdram, kPeers + row * kPeerSize))); who != g.known.end())
-                        text(rdram, getRegU32(ctx, 6), race_class::describe(who->second)); // the caller's buffer has 208 bytes
+                        text(rdram, getRegU32(ctx, 6), describe(who->second)); // the caller's buffer has 208 bytes
                 if (row + 1 == count)
                 {
                     const auto centered = [&](float y, const std::u16string &s) {
@@ -782,6 +1053,7 @@ namespace con::net
                     if (unlike())
                         centered(230, u"Another player has another version or mods.ini");
                     centered(205, without        ? u"Waiting for " + std::u16string(1, char16_t(u'0' + without)) + u" more to choose a character"
+                                  : count > 1 && !shared() ? u"Exchanging characters..."
                                   : !starter()   ? u"Waiting for the host to start"
                                   : count < 2    ? u"Waiting for other players"
                                                  : std::u16string(1, char16_t(accept)) + u"Start");
@@ -877,6 +1149,8 @@ namespace con::net
                 s.port = static_cast<unsigned>(std::strtoul(value.c_str(), nullptr, 10));
             else if (key == "level" && !value.empty() && value.size() < 0x40)
                 s.level = value;
+            else if (key == "character")
+                s.character = value;
         }
         if (s.mode != "join" && s.mode != "lan")
             s.mode = "host"; // also "off", which the Online page of rc17 and older could write
@@ -891,8 +1165,9 @@ namespace con::net
         std::ofstream out(path, std::ios::trunc);
         out << "# Online play, started with Multiplayer on the title screen: mode is lan, host or join.\n"
                "# host opens the room `room` on the relay, join enters it; lan uses me/peers/port.\n"
+               "# character is a saved one (save.player, both from 0), or empty for a new one.\n"
             << "mode=" << s.mode << "\nroom=" << s.room << "\nrelay=" << s.relay << "\nme=" << s.me << "\npeers=" << s.peers
-            << "\nport=" << s.port << "\nlevel=" << s.level << "\n";
+            << "\nport=" << s.port << "\nlevel=" << s.level << "\ncharacter=" << s.character << "\n";
         return bool(out);
     }
 
@@ -989,6 +1264,21 @@ namespace con::net
         g.lastHello = g.lastRecv = {};
         g.me = {};
         g.peers.clear();
+        if (!s.character.empty())
+        {
+            Save save;
+            save.image = saves::character(s.character);
+            if (save.image.empty())
+            {
+                fail("that saved character is gone");
+                return;
+            }
+            save.packed = save_image::pack(save.image);
+            g.mine.choice = race_class::choiceOf(save_image::record(save.image, 0));
+            g.mine.save = std::max(save_image::hash(save.packed), 1u);
+            g.mine.size = uint32_t(save.packed.size());
+            g.saves[g.mine.save] = std::move(save);
+        }
         if (!parse(s.me, g.me))
             std::fprintf(stderr, "[con:net] me is not an IPv4 address\n");
         for (size_t from = 0; from < s.peers.size();)
@@ -1094,6 +1384,7 @@ namespace con::net
             return;
         Settings s = load();
         s.mode = mode;
+        s.character.clear(); // a new one at boot
         for (const auto &[name, to] : {std::pair{"CON_NET_ROOM", &s.room}, {"CON_NET_RELAY", &s.relay}, {"CON_NET_ME", &s.me},
                                        {"CON_NET_PEERS", &s.peers}, {"CON_NET_LEVEL", &s.level}})
             if (const std::string v = env(name); !v.empty() && v.size() < 0x40)

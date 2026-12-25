@@ -48,6 +48,15 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
   itself.
 
+## [0.1.0-rc36] - 2026-12-25
+
+Test release. Online, everyone needs this version.
+
+### Added
+- Online: play with a character from your saves. Pick it under Character on the Online page. A host with a saved character goes
+  on in that save, with the others brought in; everyone keeps their own level, items and gold.
+- A guest who saves online gets the host's world and quests with their own character: use an empty slot to keep your own game.
+
 ## [0.1.0-rc35] - 2026-12-25
 
 Test release. Online, everyone needs this version.
