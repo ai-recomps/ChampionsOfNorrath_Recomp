@@ -45,6 +45,14 @@ class RouteTests(unittest.TestCase):
         self.bot.avoid = {}
         self.bot.blockers = []
         self.bot.spared = set()
+        self.bot.height = lambda x, y, z: 0  # level ground everywhere
+
+    def test_a_join_through_a_wall_is_the_last_choice(self):
+        nodes = {0: (0, 0, 0, [1]), 1: (400, 0, 0, [0]), 2: (0, 100, 0, [3]), 3: (400, 200, 0, [2])}
+        self.assertIn((0, 2), self.bot.bridged({i: (*n[:3], list(n[3])) for i, n in nodes.items()})[1])
+        self.bot.height = lambda x, y, z: 120 if x < 200 and 20 < y < 80 else 0
+        self.assertFalse(self.bot.level_ground(nodes[0], nodes[2]))
+        self.assertTrue(self.bot.level_ground(nodes[1], nodes[3]))
 
     def test_lattice_filters_invalid_links_and_adds_reverse_links(self):
         data = bytearray(game.ROUTE_NODE_COUNT + 4)
@@ -77,6 +85,7 @@ class RouteTests(unittest.TestCase):
             x, y, _ = struct.unpack('<3f', point)
             return 0, -1000000 if x == 256 and abs(y) <= 64 else 0
 
+        del self.bot.height
         self.bot.game = Mock()
         self.bot.game.call.side_effect = height
         self.bot.ground = {}
@@ -89,7 +98,7 @@ class RouteTests(unittest.TestCase):
 
     def test_large_gap_only_bridges_disconnected_parts(self):
         nodes = {0: (0, 0, 0, []), 1: (1600, 0, 0, [2]), 2: (1800, 0, 0, [1])}
-        graph = self.bot.bridged(nodes)
+        graph, _ = self.bot.bridged(nodes)
         self.assertEqual(graph[0][3], [1])
         self.assertIn(0, graph[1][3])
         self.assertNotIn(0, graph[2][3])
@@ -120,6 +129,11 @@ class RouteTests(unittest.TestCase):
         self.bot.hunt(lambda: self.bot.fight.called)
         self.bot.fight.assert_called_once_with(target)
         self.assertNotIn(42, self.bot.spared)
+
+    def test_replanning_does_not_walk_back_to_the_last_route_point(self):
+        self.assertTrue(self.bot.passed(3234, 8500, (3234, 8381), (3239, 9942)))
+        self.assertFalse(self.bot.passed(3234, 8300, (3234, 8381), (3239, 9942)))
+        self.assertFalse(self.bot.passed(3400, 8500, (3234, 8381), (3239, 9942)))
 
     def test_act_one_rejects_empty_or_out_of_range_runs(self):
         for start, stop in [(-1, 0), (3, 2), (0, len(act1.STEPS))]:

@@ -1,5 +1,6 @@
 """A bot that plays Champions of Norrath through con_drive: walks along the game's own routes, fights, talks, uses
 exits. It reads the game's memory and answers with pad input only (plus the game's route and floor queries)."""
+import atexit
 import heapq
 import math
 import os
@@ -116,10 +117,13 @@ class Bot:
     def __init__(self, game, elf, run_dir, log=print):
         self.game, self.log = game, log
         self.classes = G.class_names(elf)
-        self.snapshot_path = os.path.join(run_dir, 'ram.bin')
+        fast = '/dev/shm' if os.path.isdir('/dev/shm') else run_dir  # memory, not the disk: written every few frames
+        self.snapshot_path = os.path.join(fast, f'con_ram_{os.getpid()}.bin')
+        atexit.register(lambda: os.path.exists(self.snapshot_path) and os.remove(self.snapshot_path))
         self.random = random.Random(1)
         self.snapshot, self.level = None, None
-        self.avoid, self.spared, self.clock, self.blockers = {}, set(), 0, None
+        self.guard = 160  # goto fights what comes this close; less where a nest never runs dry
+        self.avoid, self.spared, self.fetched, self.clock, self.blockers = {}, set(), {}, 0, None
         self.look()
 
     def look(self):
@@ -128,7 +132,7 @@ class Bot:
             self.snapshot = G.Snapshot(file.read(), self.classes)
         clock = self.snapshot.clock()
         if self.snapshot.level() != self.level or clock < self.clock:
-            self.avoid, self.spared, self.ground = {}, set(), {}
+            self.avoid, self.spared, self.fetched, self.ground = {}, set(), {}, {}
             self.level = self.snapshot.level()
         self.clock = clock
         self.blockers = None
@@ -190,8 +194,8 @@ class Bot:
         raise Stuck(f'no control after {limit} frames: {self.snapshot.busy()}')
 
     def pass_(self, busy, dialog=None):
-        """One step through what holds the player: skips a cutscene, answers a dialog, confirms a message, waits for
-        a load. Returns the frames it took."""
+        """One step through what holds the player: skips a cutscene, answers a dialog, confirms a message, leaves a
+        shop, waits for a load. Returns the frames it took."""
         if busy == 'cutscene':
             self.tap('START', 4, 20)
             return 24
@@ -200,6 +204,9 @@ class Bot:
             return 12
         if busy == 'message':
             self.tap('CROSS', 4, 20)
+            return 24
+        if busy == 'shop':
+            self.tap('CIRCLE', 4, 20)
             return 24
         self.game.run(30)
         return 30
@@ -220,7 +227,8 @@ class Bot:
         if dialog['index'] != choice:
             self.tap('DOWN' if dialog['index'] < choice else 'UP', 3, 6)
             return
-        self.log(f'  reply {choice} of {options}')
+        me = self.me()
+        self.log(f'  reply {choice} of {options} at ({me.x:.0f}, {me.y:.0f})')
         self.tap('CROSS', 4, 8)
 
     def route(self, x, y, z=None, close=24.0):
@@ -293,7 +301,7 @@ class Bot:
         """The way to (x, y) along the level's route lattice, ending at (x, y); [] when there is none."""
         me = self.me()
         z = me.z if z is None else z
-        nodes = self.bridged(self.snapshot.route_nodes())
+        nodes, joins = self.bridged(self.snapshot.route_nodes(), self.level_ground)
 
         def near(px, py, pz, short):
             nearest = heapq.nsmallest(12, ((math.hypot(n[0] - px, n[1] - py) + 4 * abs(n[2] - pz), i)
@@ -303,7 +311,8 @@ class Bot:
                           for dist, i in nearest)[:5]
 
         goals = {index: cost for cost, index in near(x, y, z, close + 40.0)}
-        queue = [(cost, index, -1) for cost, index in near(me.x, me.y, me.z, 0.0)]
+        queue = [(cost + (0 if self.level_ground((me.x, me.y, me.z), nodes[index]) else 20000), index, -1)
+                 for cost, index in near(me.x, me.y, me.z, 0.0)]
         heapq.heapify(queue)
         came, best, end = {}, None, None
         while queue:
@@ -319,6 +328,7 @@ class Bot:
             for link in node[3]:
                 if link not in came:
                     step = math.hypot(nodes[link][0] - node[0], nodes[link][1] - node[1]) + self.avoid.get(link, 0)
+                    step += joins.get((index, link), 0)
                     if self.blocked(node[0], node[1], nodes[link][0], nodes[link][1]):
                         step += 3000
                     heapq.heappush(queue, (cost + step, link, index))
@@ -337,10 +347,12 @@ class Bot:
         return out + [(float(x), float(y))]
 
     @staticmethod
-    def bridged(nodes):
+    def bridged(nodes, clear=None):
         """The lattice with its separate parts joined at their closest points: the game links only what it can check
-        as passable, and a level can be walked across such a gap."""
-        part, parts = {}, []
+        as passable, and a level can be walked across such a gap. Also returns the joins and what to add to their length:
+        a spiral's rings lie close together, so a join not needed to connect the parts costs more than going around, and one that
+        is not `clear` is the last choice."""
+        part, parts, joins = {}, [], {}
         for start in nodes:
             if start in part:
                 continue
@@ -355,21 +367,26 @@ class Bot:
         gaps = []
         for first in range(len(parts)):
             for second in range(first + 1, len(parts)):
-                gap, a, b = min((math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1]), i, j)
+                # Height counts four times: the join is level ground, not the ledge above a pit.
+                gap, a, b = min((math.hypot(nodes[i][0] - nodes[j][0], nodes[i][1] - nodes[j][1])
+                                 + 4 * abs(nodes[i][2] - nodes[j][2]), i, j)
                                 for i in parts[first] for j in parts[second])
+                if clear and (gap > 1500 or not clear(nodes[a], nodes[b])):
+                    gap += 3000
                 gaps.append((gap, a, b))
         for gap, a, b in sorted(gaps):
             if gap >= 1500 and part[a] == part[b]:
                 continue
             nodes[a][3].append(b)
             nodes[b][3].append(a)
+            joins[a, b] = joins[b, a] = 2 * gap if part[a] != part[b] else 20000
             if part[a] != part[b]:
                 first, second = part[a], part[b]
                 for index in parts[second]:
                     part[index] = first
                 parts[first].extend(parts[second])
                 parts[second].clear()
-        return nodes
+        return nodes, joins
 
     def plan(self, x, y, z=None, close=24.0, lattice=False):
         """Waypoints to (x, y): the game's own route, or (when it has none, or `lattice` asks) the route lattice."""
@@ -383,27 +400,35 @@ class Bot:
                         return points + [(float(x), float(y))]
         return self.lattice_path(x, y, z, close)
 
-    def ground_path(self, x, y, limit=400):
+    def height(self, x, y, z):
+        """The floor under (x, y), looked for from a step above z."""
+        key = round(x), round(y), round(z / 36)
+        if key not in self.ground:
+            spot = struct.pack('<3f', x, y, z + 36)
+            self.game.pad()
+            self.ground[key] = self.game.call(G.FIND_HEIGHT, self.snapshot.u32(G.WORLD), spot, 6.0)[1]
+        return self.ground[key]
+
+    def level_ground(self, a, b):
+        """Whether the straight line between two route points runs over a floor, not through a wall."""
+        steps = max(2, int(math.dist(a[:2], b[:2]) / 40))
+        z = a[2]
+        for n in range(1, steps):
+            x, y = (p + (q - p) * n / steps for p, q in zip(a[:2], b[:2]))
+            floor = self.height(x, y, z)
+            if abs(floor - z) > 40:
+                return False
+            z = floor
+        return abs(b[2] - z) <= 40
+
+    def ground_path(self, x, y, limit=1500):
         """Fill a gap in the route graph with a local search over the game's floor heights."""
         me = self.me()
         start = (round(me.x / 64), round(me.y / 64))
         goal = (round(x / 64), round(y / 64))
-        floor = round(me.z / 36) * 36
-        world = self.snapshot.u32(G.WORLD)
-        self.game.pad()
-
-        def walkable(point):
-            key = (*point, floor)
-            if key not in self.ground:
-                pos = struct.pack('<3f', point[0] * 64, point[1] * 64, me.z + 36)
-                _, height = self.game.call(G.FIND_HEIGHT, world, pos, 6.0)
-                self.ground[key] = abs(height - floor) <= 32
-            return self.ground[key]
-
-        queue = [(0, 0, start, None)]
-        came = {}
+        queue, came = [(0, 0, start, None, me.z)], {}
         while queue and len(came) < limit:
-            _, cost, at, previous = heapq.heappop(queue)
+            _, cost, at, previous, z = heapq.heappop(queue)
             if at in came:
                 continue
             came[at] = previous
@@ -415,10 +440,11 @@ class Bot:
                 return path[::-1]
             for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
                 point = at[0] + dx, at[1] + dy
-                if point in came or not walkable(point):
+                if point in came:
                     continue
-                rank = cost + 1 + 1.5 * math.dist(point, goal)
-                heapq.heappush(queue, (rank, cost + 1, point, at))
+                floor = self.height(point[0] * 64, point[1] * 64, z)
+                if abs(floor - z) <= 40:
+                    heapq.heappush(queue, (cost + 1 + 1.5 * math.dist(point, goal), cost + 1, point, at, floor))
         return []
 
     def steer(self, x, y, strength=1.0, buttons=()):
@@ -469,7 +495,7 @@ class Bot:
     def goto(self, x, y, z=None, radius=40.0, fight=True, limit=7200, dialog=None, until=None, short=0.0):
         """Walks to (x, y), on the floor at height `z` when the level has several. True when there, or when `until()`
         says so; False when it stays stuck within `short` of it. Raises Stuck after `limit` frames."""
-        waypoints, planned, spent, stuck, told = [], -10 ** 9, 0, 0, 0
+        waypoints, planned, spent, stuck, close, told = [], -10 ** 9, 0, 0, 0, 0
         history, trail, target_z, lattice = [], [], z, False
         gaps = set()
         z = self.floor_at(x, y, target_z)
@@ -488,11 +514,11 @@ class Bot:
             if math.hypot(x - me.x, y - me.y) <= radius and (z is None or abs(z - me.z) < 55) or until and until():
                 self.release()
                 return True
-            if stuck >= 2 and math.hypot(x - me.x, y - me.y) <= short:
+            if close >= 2:
                 self.release()
                 return False
             if fight:
-                near = self.monsters(160)
+                near = self.monsters(self.guard)
                 if near:
                     spent += self.fight(near[0]) + STEP
                     if spent >= planned:
@@ -504,13 +530,21 @@ class Bot:
                 trail.append((me.x, me.y))
             if len(history) > 8 and math.hypot(me.x - history[-8][0], me.y - history[-8][1]) < 6:
                 stuck += 1
+                close += math.hypot(x - me.x, y - me.y) <= short
+                # A monster given up on earlier may be what stands in the way now.
+                self.spared -= {o.address for o in self.monsters(90, include_spared=True)}
                 if fight and any(o.kind == 'WebTrap' and o.distance(me.x, me.y) < 120 and abs(o.z - me.z) < 55
                                  for o in snapshot.objects()):
                     spent += self.escape_web(*(waypoints[0] if waypoints else (x, y)))
+                elif self.open_door():
+                    spent += 40
+                elif fight and self.smash(*(waypoints[0] if waypoints else (x, y))):
+                    spent += 48
                 else:
                     spent += self.back_off(trail, waypoints, stuck)
                 history.clear()
-                waypoints, planned, lattice = [], -10 ** 9, not lattice
+                # The game's own route can lead over a ledge: after a few tries the lattice is asked three times in four.
+                waypoints, planned, lattice = [], -10 ** 9, stuck % 4 > 0 if stuck > 4 else not lattice
                 continue
             if spent - planned >= 180 or not waypoints:
                 z = self.floor_at(x, y, target_z)
@@ -518,10 +552,14 @@ class Bot:
                 planned = spent
                 self.look()
                 me = self.me()
+                reached = [n for n in range(1, min(4, len(waypoints)))
+                           if self.passed(me.x, me.y, waypoints[n - 1], waypoints[n])]
+                del waypoints[:max(reached, default=0)]
             while waypoints and math.hypot(waypoints[0][0] - me.x, waypoints[0][1] - me.y) < 36:
                 waypoints.pop(0)
             tx, ty = waypoints[0] if waypoints else (x, y)
-            if len(waypoints) > 1 and math.hypot(tx - me.x, ty - me.y) > 800 and (tx, ty) not in gaps:
+            far = 800 if len(waypoints) > 1 else 150 if not waypoints else math.inf  # no way known: search the ground
+            if math.hypot(tx - me.x, ty - me.y) > far and (tx, ty) not in gaps:
                 path = self.ground_path(tx, ty)
                 self.look()
                 if path:
@@ -534,6 +572,100 @@ class Bot:
             spent += STEP
         self.release()
         raise Stuck(f'did not reach ({x:.0f}, {y:.0f}) in {limit} frames, at ({self.me().x:.0f}, {self.me().y:.0f})')
+
+    @staticmethod
+    def passed(x, y, a, b):
+        """Whether (x, y) is already on the way from point a to point b, so that going back to a is wasted."""
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        if length < 1:
+            return True
+        along, aside = ((x - a[0]) * dx + (y - a[1]) * dy) / length, ((x - a[0]) * dy - (y - a[1]) * dx) / length
+        return 0 < along < length and abs(aside) < 40
+
+    def open_door(self):
+        """Opens a closed door within reach. False when there is none."""
+        me = self.me()
+        for o in self.look().objects():
+            if o.kind.startswith('Door') and o.pokeable and o.distance(me.x, me.y) < 110 and \
+                    self.snapshot.s32(G.POKE_PROMPT) != 0:
+                self.tap('SQUARE', 4, 40)
+                self.look()
+                return True
+        return False
+
+    def smash(self, x, y):
+        """Breaks a crate or keg that stands in the way to (x, y). False when there is none."""
+        me = self.me()
+        ahead = math.atan2(y - me.y, x - me.x)
+        for o in self.look().objects():
+            if o.tags.get('breakable') and o.distance(me.x, me.y) < 45 + o.radius and abs(o.z - me.z) < 70:
+                if math.cos(math.atan2(o.y - me.y, o.x - me.x) - ahead) > 0.3:
+                    for _ in range(6):
+                        self.steer(o.x, o.y, 0.6, ['CROSS'])
+                        self.game.run(4)
+                        self.steer(o.x, o.y, 0.6)
+                        self.game.run(4)
+                    self.look()
+                    return True
+        return False
+
+    def walk(self, points, limit=1500, until=None, close=36):
+        """Walks straight from point to point, where the level has no route points to plan with."""
+        for x, y in points:
+            end, last, stalls = self.game.frame + limit, None, 0
+            while math.hypot(x - self.look().players()[0].x, y - self.me().y) > close:
+                me = self.me()
+                if until and until():
+                    break
+                if self.game.frame > end:
+                    raise Stuck(f'did not walk to ({x:.0f}, {y:.0f}), at ({me.x:.0f}, {me.y:.0f})')
+                if self.snapshot.busy():
+                    self.settle()
+                    continue
+                near = self.monsters(self.guard)
+                if near:
+                    self.fight(near[0])
+                    continue
+                angle = math.atan2(y - me.y, x - me.x)
+                if last and math.dist(last, (me.x, me.y)) < (6 if close > 16 else 2) and not self.open_door() and not self.smash(x, y):
+                    stalls += 1
+                    angle += math.pi / 2 if stalls % 2 else -math.pi / 2
+                last = me.x, me.y
+                self.steer(me.x + 100 * math.cos(angle), me.y + 100 * math.sin(angle))
+                self.game.run(16 if close > 16 else 4)
+        self.release()
+
+    def thread(self, x, y, step=30, rise=14, limit=4000):
+        """Walks to a point over floor measured with the game's own height test. For mazes put together at random,
+        where the route points lead through a hedge."""
+        world, heights = self.look().u32(G.WORLD), {}
+
+        def height(cell):
+            if cell not in heights:
+                point = struct.pack('<3f', float(cell[0] * step), float(cell[1] * step), self.me().z + 60)
+                heights[cell] = self.game.call(G.FIND_HEIGHT, world, point, 12.0)[1]
+            return heights[cell]
+
+        start, goal = ((round(px / step), round(py / step)) for px, py in ((self.me().x, self.me().y), (x, y)))
+        cost, came, queue = {start: 0}, {start: None}, [(0, start)]
+        while queue:
+            _, cell = heapq.heappop(queue)
+            if cell == goal:
+                break
+            sides = [(cell[0] + i, cell[1] + j) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+            flat = [side for side in sides if height(side) > -500 and abs(height(side) - height(cell)) <= rise]
+            for side in flat:
+                price = cost[cell] + 1 + 2 * (4 - len(flat))  # keep off the hedges
+                if price < cost.get(side, math.inf):
+                    cost[side], came[side] = price, cell
+                    heapq.heappush(queue, (price + math.dist(side, goal), side))
+        else:
+            raise Stuck(f'no floor leads to ({x:.0f}, {y:.0f})')
+        path = [goal]
+        while came[path[-1]]:
+            path.append(came[path[-1]])
+        self.walk([(cx * step, cy * step) for cx, cy in path[::-1]] + [(x, y)], limit)
 
     def escape_web(self, x, y):
         for attempt in range(1, 13):
@@ -553,7 +685,7 @@ class Bot:
             nodes = self.snapshot.route_nodes()
             index = min(nodes, key=lambda i: math.hypot(nodes[i][0] - waypoints[0][0], nodes[i][1] - waypoints[0][1]), default=None)
             if index is not None and math.hypot(nodes[index][0] - waypoints[0][0], nodes[index][1] - waypoints[0][1]) < 40:
-                self.avoid[index] = self.avoid.get(index, 0) + 400
+                self.avoid[index] = self.avoid.get(index, 0) * 2 + 400  # soon more than any way round
         while trail and math.hypot(trail[-1][0] - me.x, trail[-1][1] - me.y) < 60:
             trail.pop()
         frames = 20 + 10 * min(count, 6)
@@ -591,6 +723,9 @@ class Bot:
                 choices = [(x + dx, y + dy) for dx, dy in [(120, 0), (-120, 0), (0, 120), (0, -120)]]
                 px, py = max(choices, key=lambda a: min(o.distance(*a) - o.radius for o in local))
                 approaches.insert(0, (px, py, None))
+            else:
+                stairs = self.stairs(x, y, target.z)
+                approaches[0:0] = [stairs] if stairs else []
         for side in approaches + sides[:4]:
             if side is not None:
                 self.log(f'  approaching {target} from ({side[0]:.0f}, {side[1]:.0f})')
@@ -600,6 +735,11 @@ class Bot:
                 except Stuck as error:
                     self.log(f'  {error}')
                     continue
+            if side is not None and side == approaches[0]:
+                try:
+                    self.walk([(x, y)], limit=240, until=ready)
+                except Stuck as error:
+                    self.log(f'  {error}')
             self.goto(x, y, target.z, 26.0 if front else 30.0, limit=limit, dialog=dialog, until=ready, short=250.0)
             for attempt in range(10):
                 self.release(4)
@@ -618,6 +758,23 @@ class Bot:
                     return True
         raise Stuck(f'no prompt at {target}')
 
+    def stairs(self, x, y, z):
+        """The top of the stairs that lead down to a ladder in a pit: the side with the smallest steps. None when the
+        ladder is not in a pit, or no side is even enough."""
+        me, best = self.me(), None
+        self.game.pad()
+        world = self.snapshot.u32(G.WORLD)
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            line = []
+            for n in range(8):
+                spot = struct.pack('<3f', x + dx * n * 25, y + dy * n * 25, me.z + 36)
+                line.append(self.game.call(G.FIND_HEIGHT, world, spot, 6.0)[1])
+            step = max(abs(a - b) for a, b in zip(line, line[1:]))
+            if line[-1] - z > 60 and (best is None or step < best[0]):
+                best = step, (x + dx * 175, y + dy * 175, None)
+        self.look()
+        return best[1] if best and best[0] < 50 else None
+
     def talk(self, target, wanted=None, limit=7200):
         """Talks to an NPC until the dialog ends."""
         self.poke(target, limit, front=True)
@@ -632,6 +789,117 @@ class Bot:
             spent += self.pass_(self.snapshot.busy(), wanted)
         self.release(30)
 
+    def use(self, action, limit=15000):
+        """Uses the PushTrigger that runs script `action`."""
+        self.poke(self.find(kind='PushTrigger', tag=('action', action))[0], limit=limit)
+
+    def exit(self, action, level, limit=15000):
+        """Takes the exit that runs script `action`, to `level`. A press is lost when the player is hit just then, so
+        it is given again."""
+        here = self.look().level()
+        for _ in range(5):
+            self.use(action, limit)
+            for _ in range(10):
+                if self.look().busy() == 'loading' or self.snapshot.level() != here:
+                    return self.travel(level, left=True)
+                self.game.run(4)
+        raise Stuck(f'{action} does not leave {here}')
+
+    def gate(self, level, down=0, limit=60000):
+        """Takes a stone portal to `level`. One without a destination of its own asks for it: the entry `down` rows
+        below the first. One with a destination takes whoever steps into it."""
+        here = self.look().level()
+        for portal in self.find(kind='JumpGate'):
+            if portal.tags.get('destination') == level:
+                self.goto(portal.x, portal.y, None, 10.0, limit=limit,
+                          until=lambda: self.snapshot.level() != here or self.snapshot.busy() == 'loading')
+                return self.travel(level, left=True)
+        for _ in range(5):
+            self.poke(self.find(kind='JumpGate')[0], limit=limit)
+            self.release(50)
+            if self.look().level() == here and not self.snapshot.busy():
+                for _ in range(down):
+                    self.tap('DOWN', 4, 16)
+                self.tap('CROSS', 4, 40)
+            for _ in range(20):
+                if self.look().busy() == 'loading' or self.snapshot.level() != here:
+                    return self.travel(level, left=True)
+                self.game.run(4)
+        raise Stuck(f'the portal of {here} does not lead to {level}')
+
+    def has(self, item):
+        """Whether an item whose name begins with `item` is in the inventory."""
+        return any(name.startswith(item) for name in self.me().items())
+
+    def collect(self, item, limit=20000):
+        """Picks up a quest item that lies in the level, or that a boss drops shortly after its death."""
+        # Only an item the level laid out has a tag; every one keeps the name of its texture.
+        named = lambda o: o.tags.get('item') or self.game.text(o.address + 0xA4)
+        for _ in range(40):
+            things = [o for o in self.find(kind='ItemProp') if named(o).startswith(item)]
+            if things:
+                break
+            self.release(30)
+            self.settle()
+        else:
+            raise Stuck(f'no {item} in the level')
+        for thing in things:
+            self.poke(thing, limit=limit)
+            self.release(20)
+            self.settle()
+            assert self.look() and self.has(item), f'{item} not picked up'
+
+    def lead(self, name, x, y, z=None, until=None, limit=30000, leash=300):
+        """Walks to (x, y) with the followers `name` (one or several) behind. Waits for whoever is farther off than
+        `leash`, and goes back for one that stands still: a follower without a clear line to the player does.
+        One it had to go back for six times is stuck for good and is left behind."""
+        end, level = self.game.frame + limit, self.look().level()
+        names = (name,) if isinstance(name, str) else name
+        behind = lambda: [o for one in names for o in self.find(name=one)[:1] if self.fetched.get(o.address, 0) < 6]
+        near = lambda reach: all(o.distance(self.me().x, self.me().y) < reach for o in behind())
+        farthest = lambda: max(behind(), key=lambda o: o.distance(self.me().x, self.me().y))
+        there = lambda: until and until()
+        while self.game.frame < end and behind() and self.snapshot.level() == level:
+            if self.goto(x, y, z, 30.0, limit=limit, until=lambda: there() or not near(leash)) and (there() or not until):
+                return
+            while behind() and not near(leash * 2 / 3) and self.game.frame < end:
+                follower = farthest()
+                for _ in range(5):  # a follower may stand still for a few seconds before it comes
+                    self.release(40)
+                    self.settle()
+                    if there():
+                        return
+                    now = next((o for o in behind() if o.address == follower.address), None)
+                    if not now or now.distance(follower.x, follower.y) >= 10:
+                        break
+                if now and now.distance(follower.x, follower.y) < 10:
+                    # Followers freeze while a monster is near, so try again those that were too hard to hit before.
+                    self.spared -= {m.address for m in self.monsters(400, include_spared=True)}
+                    self.fetched[now.address] = self.fetched.get(now.address, 0) + 1
+                    self.log(f'  back for {now}')
+                    self.fetch(now, behind, leash, end, there)
+                    break
+            self.settle()
+            self.look()
+        raise Stuck(f'{name} was not led to ({x:.0f}, {y:.0f})')
+
+    def fetch(self, follower, followers, leash, end, until):
+        """Goes back for a follower without outrunning the others that are near."""
+        apart = lambda o: o.distance(self.me().x, self.me().y)
+        party = {o.address for o in followers() if apart(o) < leash}
+        astray = lambda reach: {o.address for o in followers() if o.address in party and apart(o) > reach}
+        while self.game.frame < end and not until():
+            self.goto(follower.x, follower.y, follower.z, 40.0, limit=30000, until=lambda: until() or astray(leash))
+            if not astray(leash):
+                return
+            for _ in range(8):
+                self.release(20)
+                self.settle()
+                self.look()
+                if not astray(leash * 2 / 3):
+                    break
+            party -= astray(leash * 2 / 3)  # these stand still: one at a time
+
     def enter(self, trigger, limit=7200, dialog=None):
         """Walks into a Trigger's box."""
         left, bottom, right, top = self.snapshot.unpack('4f', trigger.address + 0x4C)
@@ -641,15 +909,23 @@ class Bot:
 
     def hunt(self, done, limit=36000, within=None, match=None):
         """Kills monsters (those `match` accepts, when given), nearest first, until `done()` is true."""
+        def left(target):
+            now = G.Object(self.snapshot, target.address)
+            return now.kind != target.kind or math.hypot(now.x - target.x, now.y - target.y) > 200
+
         deadline = self.game.frame + limit
+        seen = self.game.frame
         while self.game.frame < deadline:
             self.settle()
             if done():
                 return True
             monsters = [m for m in self.monsters(within, include_spared=True) if match is None or match(m)]
             if not monsters:
+                if self.game.frame - seen > 3600:
+                    raise Stuck('nothing left to hunt')
                 self.game.run(30)
                 continue
+            seen = self.game.frame
             target = next((m for m in monsters if m.address not in self.spared), None)
             if target is None:
                 self.spared.difference_update(m.address for m in monsters)
@@ -658,15 +934,16 @@ class Bot:
                 self.fight(target)
                 continue
             try:
-                self.goto(target.x, target.y, target.z, 60.0, limit=3000, until=done)
+                self.goto(target.x, target.y, target.z, 60.0, limit=3000, until=lambda: done() or left(target))
             except Stuck as error:
                 self.log(f'  {error}')
                 self.spared.add(target.address)
         raise Stuck('the hunt did not finish')
 
-    def travel(self, level=None, limit=3600):
-        """Waits for the level to change (to `level`, a name prefix, when given) and for control in the new one."""
-        spent, clock, name, left = 0, self.snapshot.clock(), self.snapshot.level(), False
+    def travel(self, level=None, limit=3600, left=False):
+        """Waits for the level to change (to `level`, a name prefix, when given) and for control in the new one.
+        `left`: the change has already begun."""
+        spent, clock, name = 0, self.snapshot.clock(), self.snapshot.level()
         while spent < limit:
             snapshot = self.look()
             left = left or snapshot.clock() < clock or snapshot.level() != name or snapshot.busy() == 'loading'

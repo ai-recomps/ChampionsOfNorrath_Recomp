@@ -31,20 +31,26 @@ def hate3(bot):
     for count in range(1, 6):
         seal = next(o for o in bot.find(placed='hateicon') if o.address not in seen)
         seen.add(seal.address)
-        bot.goto(seal.x, seal.y, seal.z, 90, limit=1500, fight=False)
-        bot.release(8)
-        for _ in range(45):
-            bot.steer(seal.x, seal.y, 0.65, ['CROSS'])
-            bot.wait(5)
-            bot.release(5)
-            bot.look()
+        for attempt in range(4):  # a monster in between takes the blows
+            bot.goto(seal.x, seal.y, seal.z, 90, limit=3000, fight=attempt > 0)
+            bot.release(8)
+            for _ in range(45):
+                bot.steer(seal.x, seal.y, 0.65, ['CROSS'])
+                bot.wait(5)
+                bot.release(5)
+                bot.look()
+                if bot.flag('hp_sealCounter') >= count:
+                    break
             if bot.flag('hp_sealCounter') >= count:
                 break
         bot.await_flag('hp_sealCounter', count, limit=600)
     bot.await_flag('hp_sealBroken')
     portal = bot.find(name='tele')[0]
     bot.goto(portal.x, portal.y, portal.z, 35, fight=False, until=lambda: bot.flag('hp_savedfir'))
-    bot.travel('airhub')
+    if bot.look().level() == 'hate3' and bot.snapshot.busy() != 'loading':
+        bot.gate('airhub')  # it opened before the player stood in it
+    else:
+        bot.travel('airhub', left=True)
     bot.await_flag('ap_talkedToFiriona')
 
 

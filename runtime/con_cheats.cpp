@@ -71,12 +71,11 @@ namespace con::cheats
 
         void callGuest(GuestFunction function, uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t a0, uint32_t a1)
         {
-            const R5900Context saved = *ctx;
-            setRegU32(ctx, 4, a0);
-            setRegU32(ctx, 5, a1);
-            setRegU32(ctx, 29, getRegU32(ctx, 29) - kGuestFrame);
-            function(rdram, ctx, rt);
-            *ctx = saved;
+            R5900Context own = *ctx; // on the thread's own, a pause inside would go on with these registers
+            setRegU32(&own, 4, a0);
+            setRegU32(&own, 5, a1);
+            setRegU32(&own, 29, getRegU32(ctx, 29) - kGuestFrame);
+            function(rdram, &own, rt);
         }
 
         uint32_t envPlayers(const char *name)

@@ -56,11 +56,11 @@ namespace con::loot
             std::u16string_view name;
         };
         constexpr std::array<Look, 5> kLooks = {{ // by mods::Rarity
-            {0xffffff, 70.0f, 0.30f, u"Common"},
-            {0xff7028, 130.0f, 0.75f, u"Magic"},
-            {0x20d8ff, 170.0f, 0.85f, u"Rare"},
-            {0xff40b0, 200.0f, 0.95f, u"Unique"},
-            {0x1070ff, 260.0f, 1.0f, u"Legendary"},
+            {0xffffff, 40.0f, 0.18f, u"Common"},
+            {0xff7028, 65.0f, 0.43f, u"Magic"},
+            {0x20d8ff, 80.0f, 0.48f, u"Rare"},
+            {0xff40b0, 95.0f, 0.54f, u"Unique"},
+            {0x1070ff, 110.0f, 0.60f, u"Legendary"},
         }};
 
         std::mutex g_lock;
@@ -410,7 +410,7 @@ namespace con::loot
             // Across, as the camera sees it: nothing at the edges, most in the middle.
             const float dx = eye[0] - at[0], dy = eye[1] - at[1], away = std::max(std::hypot(dx, dy), 1.0f);
             const float ax = -dy / away, ay = dx / away;
-            for (const auto &[wide, alpha] : {std::pair{9.0f, 0.45f}, std::pair{2.5f, 0.75f}})
+            for (const auto &[wide, alpha] : {std::pair{5.5f, 0.45f}, std::pair{1.5f, 0.75f}})
                 for (const float side : {-wide, wide}) {
                     const auto edge = vertex(ax * side, ay * side, 0, 0), foot = vertex(0, 0, 0, alpha);
                     const auto top = vertex(0, 0, look.height, 0), edgeTop = vertex(ax * side * 0.5f, ay * side * 0.5f, look.height, 0);
@@ -420,8 +420,8 @@ namespace con::loot
             constexpr uint32_t kSides = 12;
             for (uint32_t i = 0; i < kSides; ++i) {
                 const float a = float(i) * 6.2831853f / kSides, b = float(i + 1) * 6.2831853f / kSides;
-                triangle({vertex(0, 0, 1.5f, 0.6f), vertex(std::cos(a) * 20, std::sin(a) * 20, 1.5f, 0),
-                          vertex(std::cos(b) * 20, std::sin(b) * 20, 1.5f, 0)});
+                triangle({vertex(0, 0, 1.5f, 0.6f), vertex(std::cos(a) * 12, std::sin(a) * 12, 1.5f, 0),
+                          vertex(std::cos(b) * 12, std::sin(b) * 12, 1.5f, 0)});
             }
         }
     }

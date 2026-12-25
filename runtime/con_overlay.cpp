@@ -789,14 +789,13 @@ namespace con::overlay
         // getPicName(name, class, item), without the extension. The name lies on the guest's stack, above the call's own.
         std::string partName(uint8_t *rdram, R5900Context *ctx, Runtime *rt, uint32_t kind, uint32_t item)
         {
-            const R5900Context saved = *ctx;
+            R5900Context own = *ctx; // on the thread's own, a pause inside would go on with these registers
             const uint32_t sp = getRegU32(ctx, 29), name = sp - 0x100u;
-            setRegU64(ctx, 4, name);
-            setRegU64(ctx, 5, kind);
-            setRegU64(ctx, 6, item);
-            setRegU64(ctx, 29, sp - 0x200u);
-            getPicName__4itemPciPQ24item11description_0x1075f0(rdram, ctx, rt);
-            *ctx = saved;
+            setRegU64(&own, 4, name);
+            setRegU64(&own, 5, kind);
+            setRegU64(&own, 6, item);
+            setRegU64(&own, 29, sp - 0x200u);
+            getPicName__4itemPciPQ24item11description_0x1075f0(rdram, &own, rt);
             const char *text = reinterpret_cast<const char *>(rdram + (name & 0x1ffffffu));
             const std::string full(text, strnlen(text, 0x100));
             return full.substr(0, full.rfind('.'));

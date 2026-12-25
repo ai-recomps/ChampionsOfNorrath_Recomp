@@ -49,6 +49,17 @@ What the port does so far, from your own USA disc (SLUS-20565):
   itself.
 - Movies are not exercised.
 
+## [0.1.0-rc33] - 2026-12-25
+
+Test release. Online, use the same version as the people you play with.
+
+### Changed
+- The beams of light over loot are smaller and softer.
+
+### Fixed
+- The game could crash when it paused or left a level while it was drawing a Legendary item's name. The same mistake is
+  taken out of the inventory, cheats, online, HUD, widescreen and automap code.
+
 ## [0.1.0-rc32] - 2026-12-24
 
 Test release. Online, use the same version as the people you play with.
@@ -328,3 +339,41 @@ Test release.
   not yet confirmed on a real Windows PC; online play is on by default (Host) in the window (single-player:
   Options > Online > Mode Off, or `net.ini`, then relaunch). rc11's local co-op for two to four players and the
   fixes for five race/class pairs that froze on entering the first level are included.
+
+## [0.1.0-rc12] - 2026-12-21
+
+Test release.
+
+### Changed
+- Online play is on by default in the window (Host); Options > Online can still set Off. The room code made for you is
+  kept in `net.ini`, so the Online page shows the room in use.
+
+### Fixed
+- Windows: a black screen on some PCs, where the window never drew its first frame (BozoEngine 0.7.64's fix for 64-bit
+  Clang builds, `con-fixes-3`). Not confirmed on a real Windows PC.
+- Building while the game still runs says that the game is in use instead of showing a Python error.
+
+## [0.1.0-rc11] - 2026-12-21
+
+Test release.
+
+### Added
+- Local co-op: two to four players make their characters at the same time, each on their own panel (race and look, class,
+  abilities, name). Only player 1 answers the exit question. Alone, the game's own screens are used.
+
+### Fixed
+- Five race and class pairs crashed or froze on entering the first level, alone too: Wood Elf Wizard, High Elf Ranger,
+  High Elf Wizard, Erudite Ranger and Dark Elf Wizard.
+- Windows: an update could leave the folder without its launcher when something held the new file. It now waits and puts
+  the old one back. The installed version does the updating, so with rc10 or older unzip rc11 by hand.
+
+## [0.1.0-rc10] - 2026-12-21
+
+Test release.
+
+### Added
+- The inventory item you hover over turns as a 3D model: the one held or worn, or else the one that lies on the ground.
+  An item with neither keeps its picture and glow.
+
+### Fixed
+- The Windows build, which stopped on a missing header.

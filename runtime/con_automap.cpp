@@ -87,17 +87,14 @@ namespace con::automap
         // A guest function the game hands over (a callback, a quest check), called with up to six integer arguments.
         uint32_t callGuest(uint8_t *rdram, R5900Context *ctx, Runtime *runtime, uint32_t target, std::initializer_list<uint32_t> args)
         {
-            const Gpr128 sp = ctx->r[29], ra = ctx->r[31];
+            R5900Context own = *ctx; // on the thread's own, a pause inside would go on with this lower stack
             uint32_t reg = 4;
             for (uint32_t value : args)
-                setRegU64(ctx, reg++, int64_t(int32_t(value)));
-            setRegU64(ctx, 29, int64_t(int32_t(sp.uw[0] - 0x400u)));
-            setRegU64(ctx, 31, int64_t(int32_t(kMapDraw)));
-            bozo_call_indirect(rdram, ctx, runtime, target);
-            const uint32_t result = getRegU32(ctx, 2);
-            ctx->r[29] = sp;
-            ctx->r[31] = ra;
-            return result;
+                setRegU64(&own, reg++, int64_t(int32_t(value)));
+            setRegU64(&own, 29, int64_t(int32_t(getRegU32(ctx, 29) - 0x400u)));
+            setRegU64(&own, 31, int64_t(int32_t(kMapDraw)));
+            bozo_call_indirect(rdram, &own, runtime, target);
+            return getRegU32(&own, 2);
         }
 
         void draw(uint8_t *rdram, R5900Context *ctx, Runtime *runtime)

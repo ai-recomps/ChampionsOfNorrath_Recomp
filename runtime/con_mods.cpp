@@ -313,12 +313,10 @@ namespace con::mods
                 std::memcpy(at(rdram, bare), at(rdram, description), kDescription);
                 for (uint32_t slot = 0; slot < kMaxAttributes; ++slot)
                     put(rdram, bare + kAttributes + slot * 8, int16_t(-1));
-                setRegU32(ctx, 4, bare);
-                setRegU32(ctx, 29, bare);
-                getName__4itemPQ24item11descriptioni_0x101c30(rdram, ctx, rt);
-                if (ctx->leaving)
-                    return;
-                setRegU32(ctx, 29, stack);
+                R5900Context own = *ctx; // left halfway, the game would go on with this lower stack
+                setRegU32(&own, 4, bare);
+                setRegU32(&own, 29, bare);
+                getName__4itemPQ24item11descriptioni_0x101c30(rdram, &own, rt);
                 constexpr std::string_view kTitle = "Legendary ";
                 size_t length = 0;
                 while (length < 60 && get<uint16_t>(rdram, kNameText + uint32_t(length) * 2))
@@ -465,7 +463,7 @@ namespace con::mods
         // and what the game draws on it (5).
         void drawIcons(uint8_t *rdram, R5900Context *ctx, Runtime *rt, const Class &c, uint32_t screen)
         {
-            const uint32_t back = getRegU32(ctx, 31), stack = getRegU32(ctx, 29);
+            const uint32_t stack = getRegU32(ctx, 29);
             const int32_t left = get<int32_t>(rdram, screen), scroll = get<int32_t>(rdram, screen + kInventoryScroll);
             for (const auto &[was, now] : g_swapped) {
                 const auto place = std::find(kPlaces.begin(), kPlaces.end(), uint32_t(now));
@@ -480,29 +478,25 @@ namespace con::mods
                 const int32_t top = std::max(y, kViewTop), bottom = std::min(y + kIconSize, kViewBottom);
                 if (top >= bottom)
                     continue;
-                setRegU32(ctx, 29, stack - 0x40u);
-                setRegU32(ctx, 31, kRunTree);
-                setRegU32(ctx, 4, kInventoryLump);
-                setRegU32(ctx, 5, get<uint32_t>(rdram, kTreePictures + owner * 4));
-                bozo_call_indirect(rdram, ctx, rt, kLumpFind);
-                if (const uint32_t picture = getRegU32(ctx, 2); picture && !ctx->leaving) {
+                R5900Context own = *ctx; // left halfway, the game would go on with this lower stack
+                setRegU32(&own, 29, stack - 0x40u);
+                setRegU32(&own, 31, kRunTree);
+                setRegU32(&own, 4, kInventoryLump);
+                setRegU32(&own, 5, get<uint32_t>(rdram, kTreePictures + owner * 4));
+                bozo_call_indirect(rdram, &own, rt, kLumpFind);
+                if (const uint32_t picture = getRegU32(&own, 2)) {
                     const std::array<int32_t, 8> arguments = {int32_t(picture), x - get<int32_t>(rdram, from + kNodeX),
                                                               y - get<int32_t>(rdram, from + kNodeY), 4, int32_t(0x80808080u), x, top,
                                                               x + kIconSize};
                     for (uint32_t i = 0; i < arguments.size(); ++i)
-                        setRegU32(ctx, 4 + i, uint32_t(arguments[i]));
+                        setRegU32(&own, 4 + i, uint32_t(arguments[i]));
                     put(rdram, stack - 0x40u, uint64_t(bottom));
                     put(rdram, stack - 0x38u, uint64_t(0));
                     put(rdram, stack - 0x30u, uint64_t(0));
-                    setRegU32(ctx, 31, kRunTree);
-                    bozo_call_indirect(rdram, ctx, rt, kTextureDrawClipped);
+                    setRegU32(&own, 31, kRunTree);
+                    bozo_call_indirect(rdram, &own, rt, kTextureDrawClipped);
                 }
-                if (ctx->leaving)
-                    return;
             }
-            setRegU32(ctx, 29, stack);
-            setRegU32(ctx, 31, back);
-            ctx->pc = back;
         }
 
         // The game copies its trees each time it shows one, so the class's own is there for that call only.

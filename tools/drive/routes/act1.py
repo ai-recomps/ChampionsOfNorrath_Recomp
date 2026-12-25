@@ -2,13 +2,12 @@
 
 Needs CON_DRIVE_EXE, CON_DRIVE_ELF and CON_DRIVE_ISO. Step 0 creates a character.
 A run starting at a later step loads the previous checkpoint from STATES_DIR."""
-import argparse
 import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from con_bot import Bot, create_party  # noqa: E402
-from con_drive import Game  # noqa: E402
+from con_route import play  # noqa: E402
 
 
 def new_game(bot):
@@ -48,8 +47,7 @@ def faydark1_leader(bot):
 
 
 def faydark1_cave(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorldffe4'))[0])
-    bot.travel('goblin1')
+    bot.exit('newWorldffe4', 'goblin1')
 
 
 def goblin1_leader(bot):
@@ -74,8 +72,7 @@ def goblin1_leave(bot):
 
 
 def faydark1_south(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorld7ada'))[0])
-    bot.travel('faydark2')
+    bot.exit('newWorld7ada', 'faydark2')
 
 
 def faydark2_scene(bot):
@@ -85,18 +82,15 @@ def faydark2_scene(bot):
 
 
 def faydark2_cave(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorld7493'))[0])
-    bot.travel('orccave1')
+    bot.exit('newWorld7493', 'orccave1')
 
 
 def orccave1_down(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorldf22d'))[0])
-    bot.travel('orccave2')
+    bot.exit('newWorldf22d', 'orccave2')
 
 
 def orccave2_down(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorld1af'))[0])
-    bot.travel('orccave3')
+    bot.exit('newWorld1af', 'orccave3')
 
 
 def orccave3_switch(bot):
@@ -119,8 +113,7 @@ def orccave1_leave(bot):
 
 
 def faydark2_gate(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorldca39'))[0])
-    bot.travel('faydark3')
+    bot.exit('newWorldca39', 'faydark3')
 
 
 def faydark3_scout(bot):
@@ -134,7 +127,7 @@ def faydark3_catapults(bot):
         catapults = bot.find(kind='Catapult')
         cart = next(cart for cart in bot.find(placed='ammocart')
                     if any(catapult.distance(cart.x, cart.y) < 260 for catapult in catapults))
-        bot.poke(cart)
+        bot.poke(cart, limit=20000)
         for _ in range(40):
             bot.wait(15)
             bot.settle()
@@ -149,7 +142,8 @@ def faydark3_catapults(bot):
         else:
             raise AssertionError(f'{cart} did not blow up')
     scene = bot.find(name='runningscout.cut')[0]
-    bot.goto(scene.x, scene.y - 60, scene.z, 50.0, until=lambda: bot.flag('we_ran') == 1)
+    bot.goto(scene.x, scene.y - 60, scene.z, 50.0, limit=20000,
+             until=lambda: bot.flag('we_ran') == 1)
     bot.await_flag('we_ran')
     assert 'destroy40e' not in bot.me().quests()
 
@@ -164,8 +158,7 @@ def faydark3_commander(bot):
 
 
 def faydark3_ruins(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorldcc64'))[0])
-    bot.travel('ruinint1')
+    bot.exit('newWorldcc64', 'ruinint1')
 
 
 def ruins_leader(bot):
@@ -198,8 +191,7 @@ def ruins_plans(bot):
 
 
 def ruins_leave(bot):
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorldca39'))[0], limit=12000)
-    bot.travel('faydark3')
+    bot.exit('newWorldca39', 'faydark3')
 
 
 def faydark3_return(bot):
@@ -243,8 +235,7 @@ def faydark3_underworld(bot):
 def ruins_scout(bot):
     bot.talk(bot.find(name='we_scout')[0], wanted={'setve60'})
     bot.await_flag('we_metScout')
-    bot.poke(bot.find(kind='PushTrigger', tag=('action', 'newWorld97a1'))[0])
-    bot.travel('ruinint2')
+    bot.exit('newWorld97a1', 'ruinint2')
     bot.await_flag('we_keepAlive')
 
 
@@ -274,43 +265,7 @@ STEPS = [new_game, kelethin_guard, kelethin_goblins, kelethin_exit, faydark1_sce
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('states')
-    parser.add_argument('--from', dest='first', type=int, default=0)
-    parser.add_argument('--to', dest='last', type=int, default=len(STEPS) - 1)
-    parser.add_argument('--survey', action='store_true', help='describe the level the last step ends in')
-    arguments = parser.parse_args()
-    if not 0 <= arguments.first <= arguments.last < len(STEPS):
-        parser.error(f'choose an ordered range of steps from 0 to {len(STEPS) - 1}')
-    state = lambda n: os.path.join(arguments.states, f'act1_{n:02d}_{STEPS[n].__name__}.state') if n >= 0 else None
-    run_dir = os.path.join(arguments.states, 'run')
-    os.makedirs(run_dir, exist_ok=True)
-    cheats = {'CON_INVULNERABLE': '1', 'CON_ONE_HIT_KILL': '1'}
-    with Game(os.environ['CON_DRIVE_EXE'], os.environ['CON_DRIVE_ELF'], os.environ['CON_DRIVE_ISO'], run_dir,
-              load_state=state(arguments.first - 1), environment=cheats) as game:
-        bot = Bot(game, os.environ['CON_DRIVE_ELF'], run_dir)
-        for n in range(arguments.first, arguments.last + 1):
-            start = game.frame
-            print(f'step {n} {STEPS[n].__name__}: from frame {start} in {bot.snapshot.level()}', flush=True)
-            try:
-                if n:
-                    bot.settle()
-                STEPS[n](bot)
-            except Exception:
-                game.pad()
-                game.run(2)
-                game.save(os.path.join(arguments.states, 'failed.state'))
-                me = bot.look().players()[0]
-                print(f'step {n} failed at frame {game.frame} in {bot.snapshot.level()} at ({me.x:.0f}, {me.y:.0f}, {me.z:.0f})',
-                      flush=True)
-                raise
-            bot.release(2)
-            game.save(state(n))
-            me = bot.look().players()[0]
-            print(f'step {n} passed: {game.frame - start} frames, level {me.level}, {me.experience} xp, {me.gold} gold',
-                  flush=True)
-        if arguments.survey:
-            print('\n'.join(bot.survey()), flush=True)
+    play(__doc__, 'act1', STEPS)
 
 
 if __name__ == '__main__':

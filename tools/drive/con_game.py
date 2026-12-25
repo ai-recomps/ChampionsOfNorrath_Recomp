@@ -11,7 +11,7 @@ LEVEL_NAME, NEXT_LEVEL = 0x37F988, 0x34B660
 CAMERA, WORLD = 0x484F50, 0x4844A0
 DIALOG, DIALOG_OPTIONS_SHOWN, DIALOG_OPTION_COUNT, DIALOG_OPTION, DIALOG_OPTION_TABLE = (
     0x486B80, 0x486B24, 0x486B64, 0x486B34, 0x7D0CA0)
-CUTSCENE, LOADING_SCREEN, LOADING, LEVEL_LOADING = 0x484318, 0x4866CC, 0x486680, 0x484CD4
+CUTSCENE, LOADING_SCREEN, LOADING, LEVEL_LOADING, SHOP = 0x484318, 0x4866CC, 0x486680, 0x484CD4, 0x483F2C
 POKE_PROMPT, CONTROL_PAUSED, FRAME_NUMBER = 0x4085E0, 0x483F1C, 0x4844A4
 HELP_MESSAGE, HELP_MESSAGES = 0x483F55, 0x483F38
 ROUTE_NODES, ROUTE_NODE_SIZE, ROUTE_NODE_LIMIT, ROUTE_NODE_HEIGHT, ROUTE_NODE_COUNT = 0x438F08, 0x40, 512, 36.0, 0x48655C
@@ -127,7 +127,8 @@ class Snapshot:
         return out
 
     def busy(self):
-        """Why the player has no control: 'cutscene', 'loading', 'dialog', 'message' (a box to confirm), or ''."""
+        """Why the player has no control: 'cutscene', 'loading', 'dialog', 'message' (a box to confirm), 'shop',
+        or ''."""
         if self.s8(LOADING_SCREEN) or self.u32(LOADING) or self.u32(LEVEL_LOADING):
             return 'loading'
         if self.s8(CUTSCENE):
@@ -136,6 +137,8 @@ class Snapshot:
             return 'dialog'
         if self.s8(HELP_MESSAGE) or self.u32(HELP_MESSAGES):
             return 'message'
+        if self.u32(SHOP):
+            return 'shop'
         return ''
 
 
@@ -179,7 +182,8 @@ class Object:
 
     @property
     def monster(self):
-        return (self.flags & (CREATURE | PLAYER | DEAD)) == CREATURE and not self.snapshot.s16(self.address + 0x318) \
+        """Something to fight. +0x23A bit 8: hidden by the level script (amxHideMonster), out of reach."""
+        return not self.snapshot.u8(self.address + 0x23A) & 8 and (self.flags & (CREATURE | PLAYER | DEAD)) == CREATURE and not self.snapshot.s16(self.address + 0x318) \
             and self.health > 0 and not self.snapshot.unpack('Q', self.address + 0xA0)[0] & 0x4000800
 
     @property
@@ -214,6 +218,12 @@ class Player:
         s = self.snapshot
         count = min(s.u32(self.record + 0x5568), 64)
         return [s.text(self.record + 0x4568 + i * 0x40, 32) for i in range(count)]
+
+    def items(self):
+        """The names of what is in the inventory."""
+        s = self.snapshot
+        count = min(s.u32(self.record + 0x3758), 64)
+        return [s.text(s.u32(s.u32(self.record + 0x2558 + i * 0x48)), 32) for i in range(count)]
 
 
 def stick_toward(camera_yaw, dx, dy, strength=1.0):

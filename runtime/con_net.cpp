@@ -668,10 +668,9 @@ namespace con::net
 
         void callGuest(GuestFunction function, uint8_t *rdram, R5900Context *ctx, Runtime *rt)
         {
-            const R5900Context saved = *ctx;
-            setRegU32(ctx, 29, getRegU32(ctx, 29) - kGuestFrame);
-            function(rdram, ctx, rt);
-            *ctx = saved;
+            R5900Context own = *ctx; // on the thread's own, a pause inside would go on with these registers
+            setRegU32(&own, 29, getRegU32(ctx, 29) - kGuestFrame);
+            function(rdram, &own, rt);
         }
 
         // An override that is the game's own function until online play is started.
@@ -798,15 +797,14 @@ namespace con::net
                 callGuest(&gameResetGameState__Fv_0x1cd1e0, rdram, ctx, rt);
                 for (uint32_t i = 0; i < 4; ++i)
                 {
-                    const R5900Context saved = *ctx;
-                    setRegU32(ctx, 29, getRegU32(ctx, 29) - kGuestFrame);
-                    setRegU32(ctx, 4, i);
-                    setRegU32(ctx, 5, 1);
-                    setRegU32(ctx, 6, kPlayerName);
+                    R5900Context own = *ctx;
+                    setRegU32(&own, 29, getRegU32(ctx, 29) - kGuestFrame);
+                    setRegU32(&own, 4, i);
+                    setRegU32(&own, 5, 1);
+                    setRegU32(&own, 6, kPlayerName);
                     for (int r = 7; r <= 11; ++r)
-                        setRegU32(ctx, r, 0);
-                    playerInit__FiiPcScScScScT2_0x1a1630(rdram, ctx, rt);
-                    *ctx = saved;
+                        setRegU32(&own, r, 0);
+                    playerInit__FiiPcScScScScT2_0x1a1630(rdram, &own, rt);
                 }
                 setLevel(rdram);
             }
