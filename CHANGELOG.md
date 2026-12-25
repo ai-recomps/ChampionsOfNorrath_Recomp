@@ -47,7 +47,14 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - Not played by hand yet; the sound has been measured but not listened to.
 - The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
   itself.
-- Movies are not exercised.
+
+## [0.1.0-rc34] - 2026-12-25
+
+Test release. Online, use the same version as the people you play with.
+
+### Fixed
+- The credits roll after the good ending. The game on the disc starts them there and drops them at once, so it went
+  straight to the title screen.
 
 ## [0.1.0-rc33] - 2026-12-25
 

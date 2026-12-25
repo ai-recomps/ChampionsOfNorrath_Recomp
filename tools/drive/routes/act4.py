@@ -121,29 +121,17 @@ def hub_garden(bot):
     bot.exit('newWorld35ce', 'garden')
 
 
-def garden_walk(bot):
-    # Between the hedges, which stand differently from game to game.
-    bot.goto(1110, -1130, None, 60.0, limit=15000)
-    bot.thread(630, -2490)
-    # Down into the sunken pond, out over its north end and along its west bank. The ghouls would lure the player off the ledge.
-    bot.guard = 0
-    bot.walk([(352, -2523), (344, -2263), (-408, -2224), (-731, -2315)], limit=4000)
-    bot.goto(-755, -2315, None, 40.0, limit=15000)
-    bot.walk([(-712, -1968), (-712, -1500), (-702, -874), (-1150, -874), (-1150, -1588), (-1260, -1616), (-1309, -1925), (-1306, -2177),
-              (-1289, -2462), (-1160, -2826)], limit=4000)
-    # Past the second basin along the south wall; that ledge starts at its far west end.
-    bot.goto(-3392, -5017, 0, 40.0, limit=20000)
-    bot.walk([(-3464, -5216), (-3410, -5370), (-2937, -5400), (-2697, -5440), (-2456, -5545), (-2143, -5620), (-1858, -5605),
-              (-1494, -5490)], limit=4000)
-
-
 def garden_fall(bot):
-    """The fall to the Plane of Hate: Act V."""
-    # The points below fit one of the layouts the game puts together; in another the route points must do.
-    if any(math.hypot(node[0] + 755, node[1] + 2315) < 50 for node in bot.look().route_nodes().values()):
-        garden_walk(bot)
+    """The fall to the Plane of Hate: Act V. The hedges stand differently in each game and the route points lead through
+    them, so the way to the edge of the pit is measured, steps down to the ponds included."""
     way = trigger(bot, 'callScri19ac')
-    bot.goto(way.x, way.y, None, 10.0, limit=60000,
+    edge = min((node for node in bot.look().route_nodes().values() if node[2] > -20),
+               key=lambda node: math.dist(node[:2], (way.x, way.y)))
+    guard, bot.guard = bot.guard, 0  # the ghouls would lure the player off the way
+    bot.thread(*edge[:2], rise=26)
+    bot.guard = guard
+    left, bottom, right, top = bot.snapshot.unpack('4f', way.address + 0x4C)  # its own position is a corner of its box
+    bot.goto((left + right) / 2, (bottom + top) / 2, None, 10.0, limit=60000,
              until=lambda: bot.flag('whichAct') == 5 or bot.snapshot.busy() == 'cutscene')
     bot.travel('airhub', limit=9000) if bot.snapshot.level() != 'airhub' else bot.settle()
     assert bot.flag('whichAct') == 5, bot.snapshot.flags()

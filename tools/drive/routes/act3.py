@@ -43,15 +43,27 @@ def caves_portal(bot):
 
 
 # The ledge between the rocks and the sea at Kerriel's, from the north beach to the rock, counted from the rock's trigger.
-LEDGE = [(-26, 1452), (-24, 1292), (51, 1255), (76, 1232), (86, 1172), (86, 852), (92, 801), (195, 746), (195, 681), (86, 618),
+LEDGE = [(-14, 1592), (-26, 1452), (-24, 1292), (51, 1255), (76, 1232), (86, 1172), (86, 852), (92, 801), (195, 746), (195, 681), (86, 618),
          (66, 387)]
+
+
+def kerriel_way(bot, points):
+    """Points counted from the rock, on the map: the whole island is turned by quarters, differently in each game."""
+    rock, beach = trigger(bot, 'callScri5fe6'), trigger(bot, 'callScri209a')
+    x, y = beach.x - rock.x, beach.y - rock.y  # (-285, 1436) as the points were measured
+    for _ in range(4):
+        if math.hypot(x + 285, y - 1436) < 60:
+            return [(rock.x + px, rock.y + py) for px, py in points]
+        x, y, points = y, -x, [(-py, px) for px, py in points]
+    raise AssertionError(f'the beach is at ({x:.0f}, {y:.0f}) from the rock')
 
 
 def kerriel_meet(bot):
     """Along the ledge between the rocks and the sea, down from the north beach."""
     rock = trigger(bot, 'callScri5fe6')
-    bot.goto(rock.x - 14, rock.y + 1592, None, 40.0, limit=15000)
-    bot.walk([(rock.x + x, rock.y + y) for x, y in LEDGE])
+    beach, *ledge = kerriel_way(bot, LEDGE)
+    bot.goto(*beach, None, 40.0, limit=15000)
+    bot.walk(ledge)
     bot.enter(rock, limit=15000)
     bot.await_flag('ki_metKerriel')
     assert 'findacd51d' in bot.me().quests()
@@ -140,8 +152,7 @@ def caves_kerriel(bot):
 
 
 def kerriel_ocean(bot):
-    rock = trigger(bot, 'callScri5fe6')
-    bot.walk([(6168, 1568)] + [(rock.x + x, rock.y + y) for x, y in LEDGE[::-1]], limit=4000)
+    bot.walk(kerriel_way(bot, [(174, 360)] + LEDGE[::-1]), limit=4000)
     bot.exit('newWorld79ba', 'oceanc1')
 
 
@@ -172,12 +183,14 @@ def grass_temple(bot):
     bot.await_flag('gs_seenFiriona')
     # The portal stands on a plateau whose only way up is at its west end.
     bot.goto(343, 401, 71, 40.0, limit=20000)
-    bot.goto(2126, 1080, 72, 40.0, limit=20000)
-    # The level is put together at random. In one layout the plateau's far end has no route points.
+    # The level is put together at random and not every layout has route points along the plateau.
     portal = next(o for o in bot.find(kind='JumpGate') if o.tags.get('destination') == 'des1')
-    if not any(math.dist(node[:3], (portal.x, portal.y, portal.z)) < 200 for node in bot.snapshot.route_nodes().values()):
-        bot.walk([(3180, 1060), (3230, 980), (3468, 988), (3705, 1045)], limit=4000)
-    bot.gate('des1')
+    try:
+        bot.thread(portal.x, portal.y)
+    except Stuck:  # so it ends when the portal takes the player along too
+        if bot.look().level() == 'grass' and bot.snapshot.busy() != 'loading':
+            return bot.gate('des1')
+    bot.travel('des1', left=True)
 
 
 def temple_braziers(bot):
@@ -278,7 +291,13 @@ def floor_ocean(bot):
     # The way down lies in a wide pit with steep rims, and rocks close some of the slopes into it: try each in turn.
     down = bot.find(kind='PushTrigger', tag=('action', 'newWorld7cc4'))[0]
     nodes = bot.snapshot.route_nodes()
-    inside = {i for i, node in nodes.items() if abs(node[2] - down.z) < 45}
+    deep = {i for i, node in nodes.items() if abs(node[2] - down.z) < 45}
+    # The floor has other hollows as deep: only the one around the exit counts.
+    inside, edge = set(), [min(deep, key=lambda i: math.dist(nodes[i][:2], (down.x, down.y)))]
+    while edge:
+        i = edge.pop()
+        inside.add(i)
+        edge += [j for j in deep - inside if j in nodes[i][3] or i in nodes[j][3]]
     slopes = [(nodes[i], nodes[j]) for i in nodes if i not in inside for j in nodes[i][3] if j in inside]
     for top, foot in slopes:
         bot.goto(*top[:3], limit=30000)

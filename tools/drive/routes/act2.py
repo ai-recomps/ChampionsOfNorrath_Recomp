@@ -7,6 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from con_bot import Stuck  # noqa: E402
 from con_route import play  # noqa: E402
 
 
@@ -33,18 +34,11 @@ def hub_anthill(bot):
     bot.exit('newWorld715f', 'anthill1')
 
 
-# The anthill is one long spiral; its side caves lie close to the next turn.
-SPIRAL = [(5220, 680), (4820, 1000), (4700, 1700), (4300, 2200), (3980, 2400), (3000, 2540), (1860, 2440), (1180, 2160),
-          (1060, 1400), (900, 1040), (1180, 640), (1260, -200), (1580, -680), (1860, -900), (2900, -960), (3400, -1140),
-          (4100, -960), (4560, -860), (4560, 760), (4240, 1040), (4120, 1700), (2700, 1740), (1720, 1700), (1720, 200),
-          (1980, -300), (3900, -300), (3900, 180), (3780, 800), (3400, 900), (3340, 1250), (2380, 1270), (2310, 860),
-          (2310, 440), (2460, 300), (2900, 300)]
-
-
 def anthill1_down(bot):
-    for x, y in SPIRAL:
-        bot.goto(x, y, None, 100.0)
-    bot.exit('newWorld4e20', 'anthill2', limit=60000)  # the way in is a long spiral
+    """One long tunnel that winds in to the ladder. Its walls differ in each game, so the floor itself is measured."""
+    ladder = bot.find(kind='PushTrigger', tag=('action', 'newWorld4e20'))[0]
+    bot.thread(ladder.x, ladder.y + 130)  # beside the pit the ladder is in
+    bot.exit('newWorld4e20', 'anthill2')
 
 
 def anthill2_queen(bot):
@@ -120,10 +114,13 @@ def battle1_leave(bot):
 
 
 def battle3_army(bot):
-    # The trench across the field has one gentle way out to the north, in the west.
-    bot.goto(674, 4500, None, 40.0, limit=20000)
-    bot.walk([(664, 4568), (664, 4700), (664, 5000), (664, 5212)])
-    bot.enter(bot.find(kind='Trigger', tag=('t', 'callScria0f1'))[0], limit=15000)
+    army = bot.find(kind='Trigger', tag=('t', 'callScria0f1'))[0]
+    try:
+        bot.enter(army, limit=15000)
+    except Stuck:  # in one layout a trench crosses the field, with one gentle way out to the north, in the west
+        bot.goto(674, 4500, None, 40.0, limit=20000)
+        bot.walk([(664, 4568), (664, 4700), (664, 5000), (664, 5212)])
+        bot.enter(army, limit=15000)
     bot.await_flag('s_armycome')
     # The knight stands there hidden until the army is dead.
     bot.hunt(lambda: bot.flag('s_deadArmyDead'), match=lambda monster: monster.name == 'deadarmy')
@@ -235,9 +232,14 @@ def hub_navigator(bot):
     brought = lambda: bot.flag('g_broughtNavigator')
     for x, y in [(3300, 1780), (3300, 1180), RAMP[0]]:
         bot.lead('g_naviga', x, y, None, until=lambda: brought() or math.dist((bot.me().x, bot.me().y), (x, y)) < 40)
-    for point in RAMP + QUAY:
-        bot.walk([point], until=brought)
-        bot.wait(60)
+    for attempt in range(4):
+        try:
+            for point in RAMP + QUAY:
+                bot.walk([point], until=brought)
+                bot.wait(60)
+            break
+        except Stuck:  # a froglock drew the player off the side of the ramp: up again from its foot
+            bot.goto(*RAMP[0], None, 40.0, limit=5000)
     bot.await_flag('g_broughtNavigator', limit=15000)
     bot.settle()
 

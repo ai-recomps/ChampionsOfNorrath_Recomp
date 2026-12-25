@@ -19,7 +19,7 @@ next version. Wine is not Windows: what only ran there stays open.
 
 - [ ] The Windows build of the game (`norrath.exe`) built and run from the USA disc. (Under Wine only.)
 - [ ] Played by hand from the title screen into a level, with sound listened to.
-- [ ] Movies shown with their sound.
+- [ ] The act openings and the ending shown with their sound, the credits after the good end.
 - [ ] The game's Options pages (controls, display) and fullscreen switching on the final package.
 - [ ] Existing memory cards read and written.
 

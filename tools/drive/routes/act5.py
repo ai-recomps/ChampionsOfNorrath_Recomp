@@ -39,6 +39,20 @@ def hate1_down(bot):
     bot.exit('newWorld8f15', 'hate4')
 
 
+def unplug(bot, names, x, y):
+    """Puts souls back that stand in a doorway with a demon behind it: they do not move while it is near, being sturdy they
+    do not die, and the player cannot reach past them."""
+    me = bot.me()
+    away = lambda at: math.dist(at[:2], (x, y))
+    back = min((node for node in bot.look().route_nodes().values()
+                if away(node) > away((me.x, me.y)) and math.dist(node[:2], (me.x, me.y)) > 60 and abs(node[2] - me.z) < 30),
+               key=lambda node: math.dist(node[:2], (me.x, me.y)))
+    for name in names:
+        for soul in bot.find(name=name):
+            if soul.distance(me.x, me.y) < 80:
+                bot.game.write(soul.address + 0x10, struct.pack('<2f', *back[:2]))
+
+
 def souls(bot):
     """The souls follow to the way down and through the caves to the Plane of Air. Six have to arrive."""
     assert 'destroyc547' in bot.me().quests()
@@ -60,9 +74,13 @@ def souls(bot):
             try:
                 bot.lead(names, (left + right) / 2, (bottom + top) / 2, None, until=opened, leash=150)
                 break
-            except Stuck as error:  # one was left behind for good, or so it seemed
+            except Stuck as error:  # souls that stand still when fetched do come after a player who walks on
                 print(f'  {error}', flush=True)
                 bot.fetched.clear()
+                try:
+                    bot.goto((left + right) / 2, (bottom + top) / 2, None, 30.0, limit=6000, until=opened)
+                except Stuck:
+                    unplug(bot, names, (left + right) / 2, (bottom + top) / 2)
         bot.exit('newWorld2d91', 'airhub')
         for _ in range(60):
             bot.wait(30)

@@ -25,8 +25,8 @@ Not an emulator: the game's own MIPS R5900 code, rebuilt as a native program, dr
 ## Status
 
 **Pre-release. It draws the game natively, headless and in a window.** The latest release is
-[0.1.0-rc33](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc33), a pre-release with Windows, Linux and
-source packages. rc33 fixes a crash with Legendary items and softens the loot beams. rc32 needs about a quarter to two fifths less processor time. rc31 adds a parry, aims at the crosshair over the shoulder, and lets the graphics card draw and light the levels. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
+[0.1.0-rc34](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases/tag/v0.1.0-rc34), a pre-release with Windows, Linux and
+source packages. rc34 shows the credits after the good ending. rc33 fixes a crash with Legendary items and softens the loot beams. rc32 needs about a quarter to two fifths less processor time. rc31 adds a parry, aims at the crosshair over the shoulder, and lets the graphics card draw and light the levels. rc30 adds wider and taller pictures, characters of your own online, and loot boxes that compare with what you wear. rc29 shows the stats of loot on the ground and the weight you carry, and steadies the over-the-shoulder camera. rc28 adds Legendary loot, beams of light over loot, and your own items, abilities and classes, made in CoN Editor. rc27 keeps the old save until the new one is written, and its launcher puts back missing game files. rc26 leaves the Windows launcher alone in updates unless it changed. rc25 updates in a visible window, looks for updates on GitHub and has no built-in relay. rc24 lets whichever controller you press
 be player 1 when you play alone, and fixes spell glows that hid the caster. rc23 fixes what the over-the-shoulder
 camera got wrong: creatures in the way, stray labels and slow loading after dying. rc22 gives a sharper picture
 and makes the first controller pressed player 1. rc21 adds an over-the-shoulder
@@ -67,7 +67,7 @@ Everything runs native, with no emulated GS, VU or IOP hardware and nothing read
 | Textures: native decoder reading the disc image's `.TEX` files at run time | 🔧 all 650,820 decode; drawn on the level's geometry |
 | 3D: native meshes | 🔧 level geometry lit by the level's point lights (torch pools on the floors), scenery models and lit, skinned characters with their equipment and particle sprites (torch fire, embers, glows) draw with the game's camera, spark lines and web strands, heat haze, glow halos, spell glows (healing shafts, the recall column) and weapon trails included, character shadows and environment-mapped surfaces, water tiles and floor decals (blood pools, splats, scorch marks) |
 | 2D, menus and HUD | 🔧 the game's sprite and font calls drawn natively, menus, dialogs, slider and highlight boxes, cinematic letterbox bars and screen fades show, and the automap (full screen and corner), with its fog of war, markers and icons |
-| Movies | 🔧 decoded natively by BozoEngine and shown as the window's backdrop; the game's only movie is an online-mode promo. Not exercised yet. |
+| Movies | ✅ the disc has no video files: the act openings and both endings are scenes the engine draws, all seven played to their end. |
 | Window | 🔧 runs on a desktop GPU (OpenGL) at 60 game frames a second through character creation, cutscenes and Kelethin; not played by hand yet |
 | Local co-op (multitap) | 🔧 2 to 4 players create their characters side by side, and each pad moves only its own character; checked with scripted pads, not by hand |
 | Online play | 🔧 early: the game's own lockstep netcode over native UDP, through `tools/relay/relay.py` (Host/Join with a room code) or a LAN. Started with Multiplayer > Online Multiplayer on the title screen; not checked over the internet in the latest round |
@@ -149,7 +149,7 @@ on Windows Dear ImGui, BozoEngine and its recompiler, compiled when the release 
 The CoN Launcher (`launcher/`, SDL3 and Dear ImGui) drives that script from a window: it checks the disc, shows the
 build's progress, starts the game and edits its settings. It ships in the release packages that
 `scripts/make_build_kit.py` and `scripts/make_release.py` put together. The latest is pre-release
-0.1.0-rc33, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
+0.1.0-rc34, with Windows, Linux and source packages on the [releases page](https://github.com/ai-recomps/ChampionsOfNorrath_Recomp/releases). The launcher
 checks that page for updates; `docs/RELEASE_CHECKLIST.md` lists what is checked before a release, and `CHANGELOG.md`
 keeps the notes.
 

@@ -29,6 +29,8 @@
 // names, and the values of our rows), and before the row is measured and drawn (0x1938BC: "Label : value" becomes
 // "Label   < value >", "Label..." becomes "Label").
 //
+// frontEndInit (0x1C96B0) is wrapped so that the credits follow the good end.
+//
 // textGetString (0x1671F8) is wrapped to reword the memory card texts in place; a new text must not be longer than
 // the game's, and keeps its printf arguments in order (or drops them all).
 #include "con_menu.h"
@@ -65,6 +67,7 @@ namespace con::menu
         constexpr uint32_t kOursFrom[] = {0, 2, 1, 2, 3}; // the game's rows behind ours; Quit and the end row follow
         constexpr uint32_t kOursOf[] = {0, 2, 3, 4}, kGameOf[] = {0, 2, 1, 2, 3, 0}; // cursor rows, game <-> ours
         constexpr uint32_t kTextGetString = 0x001671f8u;
+        constexpr uint32_t kFrontEndInit = 0x001c96b0u, kStartInCredits = 0x00484bdeu; // its argument, kept
         // bozo:native kMenuSites
         constexpr uint32_t kMenuSites[] = {0x001937e8u, 0x001938bcu};
         constexpr uint32_t kLabelSite = 0x001937e8u, kRestyleSite = 0x001938bcu;
@@ -745,6 +748,16 @@ namespace con::menu
             menuSetPos__FP4Menui_0x1940e0(rdram, ctx, rt);
         }
 
+        // After the good end the game loop starts the front end in the credits, and main at once starts it again without
+        // them, so the disc's game never shows them there. The second start keeps the flag; stopCredits clears it.
+        void frontEndInit(uint8_t *rdram, R5900Context *ctx, Runtime *rt)
+        {
+            g_ram = rdram;
+            if (ld8(kStartInCredits))
+                setRegU32(ctx, 4, 1);
+            frontEndInit__Fi_0x1c96b0(rdram, ctx, rt);
+        }
+
         // ---- Local saves: the memory card texts ------------------------------------------------------------------
         struct Text
         {
@@ -872,5 +885,6 @@ namespace con::menu
         runtime.registerFunction(kMenuDraw, &menuDraw);
         runtime.registerFunction(kMenuSetPos, &menuSetPos);
         runtime.registerFunction(kTextGetString, &textGetString);
+        runtime.registerFunction(kFrontEndInit, &frontEndInit);
     }
 }

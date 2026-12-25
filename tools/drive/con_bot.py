@@ -542,6 +542,14 @@ class Bot:
                     spent += 48
                 else:
                     spent += self.back_off(trail, waypoints, stuck)
+                if stuck == 6:  # the route points and the lattice lead into something: over the floor itself, once
+                    start = self.game.frame
+                    try:
+                        self.log(f'  over measured floor to ({x:.0f}, {y:.0f})')
+                        self.thread(x, y)
+                    except Stuck as error:
+                        self.log(f'  {error}')
+                    spent += self.game.frame - start
                 history.clear()
                 # The game's own route can lead over a ledge: after a few tries the lattice is asked three times in four.
                 waypoints, planned, lattice = [], -10 ** 9, stuck % 4 > 0 if stuck > 4 else not lattice
@@ -653,10 +661,12 @@ class Bot:
             _, cell = heapq.heappop(queue)
             if cell == goal:
                 break
-            sides = [(cell[0] + i, cell[1] + j) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-            flat = [side for side in sides if height(side) > -500 and abs(height(side) - height(cell)) <= rise]
-            for side in flat:
-                price = cost[cell] + 1 + 2 * (4 - len(flat))  # keep off the hedges
+            around = [(cell[0] + i, cell[1] + j) for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))]
+            flat = [height(side) > -500 and abs(height(side) - height(cell)) <= rise for side in around]
+            for side, level in zip(around[:4], flat):
+                if not level:
+                    continue
+                price = cost[cell] + 1 + 2 * flat.count(False)  # keep off the hedges and round their corners
                 if price < cost.get(side, math.inf):
                     cost[side], came[side] = price, cell
                     heapq.heappush(queue, (price + math.dist(side, goal), side))
@@ -726,8 +736,15 @@ class Bot:
             else:
                 stairs = self.stairs(x, y, target.z)
                 approaches[0:0] = [stairs] if stairs else []
-        for side in approaches + sides[:4]:
-            if side is not None:
+        for side in approaches + sides[:4] + ['floor']:
+            if side == 'floor':  # some layouts have no route points around the object
+                self.log(f'  approaching {target} over measured floor')
+                try:
+                    self.thread(x, y)
+                except Stuck as error:
+                    self.log(f'  {error}')
+                    continue
+            elif side is not None:
                 self.log(f'  approaching {target} from ({side[0]:.0f}, {side[1]:.0f})')
                 try:
                     self.goto(side[0], side[1], side[2], 16.0 if side[2] is None else 45.0,
@@ -735,7 +752,7 @@ class Bot:
                 except Stuck as error:
                     self.log(f'  {error}')
                     continue
-            if side is not None and side == approaches[0]:
+            if side not in (None, 'floor') and side == approaches[0]:
                 try:
                     self.walk([(x, y)], limit=240, until=ready)
                 except Stuck as error:
@@ -777,8 +794,9 @@ class Bot:
 
     def talk(self, target, wanted=None, limit=7200):
         """Talks to an NPC until the dialog ends."""
-        self.poke(target, limit, front=True)
-        for _ in range(40):
+        for n in range(120):
+            if n % 40 == 0:  # a press is lost when the player is hit just then
+                self.poke(target, limit, front=True)
             if self.look().dialog():
                 break
             self.game.run(5)

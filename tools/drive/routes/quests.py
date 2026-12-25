@@ -46,6 +46,12 @@ def hate3(bot):
         bot.await_flag('hp_sealCounter', count, limit=600)
     bot.await_flag('hp_sealBroken')
     portal = bot.find(name='tele')[0]
+    for _ in range(120):  # straight at it: going round Innoruuk, who follows, leads nowhere
+        if bot.flag('hp_savedfir'):
+            break
+        bot.steer(portal.x, portal.y)
+        bot.wait(5)
+        bot.look()
     bot.goto(portal.x, portal.y, portal.z, 35, fight=False, until=lambda: bot.flag('hp_savedfir'))
     if bot.look().level() == 'hate3' and bot.snapshot.busy() != 'loading':
         bot.gate('airhub')  # it opened before the player stood in it
