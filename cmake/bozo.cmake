@@ -54,6 +54,7 @@ endif()
 
 set(BOZO_TMB_ELF "" CACHE FILEPATH "" FORCE)
 set(BOZO_APP ${CON_WINDOW} CACHE BOOL "" FORCE)
+set(BOZO_INVITES OFF CACHE BOOL "" FORCE) # a ready-made library for the engine's own online play, which CoN does not use
 include("${CMAKE_CURRENT_LIST_DIR}/bozo_prebuilt.cmake")
 # The standard headers, precompiled once for the engine and once for the port: parsing them was two thirds of the time
 # both take to compile. Files with floating-point flags of their own cannot share it.
@@ -61,7 +62,7 @@ set(con_pch <algorithm> <array> <atomic> <chrono> <cmath> <condition_variable> <
     <filesystem> <format> <fstream> <functional> <iterator> <map> <memory> <mutex> <set> <sstream> <stdexcept> <string>
     <string_view> <thread> <unordered_map> <utility> <vector>)
 if(NOT con_prebuilt_engine)
-    add_subdirectory("${BOZO_ENGINE_DIR}" bozo)
+    add_subdirectory("${BOZO_ENGINE_DIR}" bozo EXCLUDE_FROM_ALL)
     target_precompile_headers(bozo_recomp_lib PRIVATE ${con_pch})
     foreach(target bozo-recomp bozo-externals bozo_runtime_core bozo_libs bozo_render bozo_port bozo_host bozo_app)
         if(TARGET ${target})

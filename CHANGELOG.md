@@ -41,12 +41,19 @@ What the port does so far, from your own USA disc (SLUS-20565):
 - Water levels no longer abort (the water simulation is stepped natively).
 - Random maps load (the game's `sqrt` uses its software doubles).
 - Sound effects: the reverb's echo and delay settings are kept for the echo and delay modes only, as the console's
-  library does (BozoEngine 0.7.63, which the build now downloads).
+  library does.
 
 ### Known issues
 - Not played by hand yet; the sound has been measured but not listened to.
 - The Windows build of the game runs under Wine (cross-built with llvm-mingw); it has not been tried on Windows
   itself.
+
+## [0.1.0-rc37] - 2026-12-25
+
+Test release. Online, everyone needs this version.
+
+### Changed
+- Built on BozoEngine 0.7.102 (was 0.7.63). The game plays and looks as before; in a test its sound had fewer gaps.
 
 ## [0.1.0-rc36] - 2026-12-25
 

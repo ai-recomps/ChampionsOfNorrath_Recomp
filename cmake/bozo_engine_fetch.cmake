@@ -9,20 +9,19 @@ string(JSON bozo_engine_version GET "${bozo_engine_pin}" version)
 string(JSON bozo_engine_sha256 GET "${bozo_engine_pin}" sha256)
 set(bozo_engine_tree "${bozo_engine_root}/BozoEngine")
 
-# CoN's fixes to the release, applied on unpacking (bozo_engine_fix): libc++ (llvm-mingw, the Windows build) has no
-# clock_cast, and std::max needs <algorithm>; the window shows a 3D frame with the 2D published with it, always (CoN
-# publishes both every frame: the newest 2D over an older frame flickered between screens); and on clang/64-bit Windows
-# stops are thrown, not jumped (0.7.63's __builtin_longjmp returns with the wrong frame pointer; BozoEngine 0.7.64 has
-# the fix); and present() calls the picture pass (bozo/con_picture.cpp) over the 3D, before ReShade and the 2D, in the window
-# and in captures; and the recompiled code's loads and stores have only the RAM case inline (a fifth off its compile time, a
-# quarter off its size); and a draw's depth is clamped, not wrapped: past the far distance (the over-the-shoulder camera sees that
-# far) it came round to the nearest, over everything; and anti-aliasing, texture smoothing and upscaled textures are on
-# until the player says otherwise, and the upscaled copies get a fine grain where the texture has any; and a save replaces the
-# old one only when the game closes the file, all of it written (it was written over in place, 16 KB at a time), and a write
-# the disk refuses is an error to the game, the old save kept; and the level's meshes stay on the GPU and are lit there
-# (Renderer::drawKept); and the recompiled code calls the PS2 float arithmetic optimised (BOZO_OPS_CALLED, con_ops.cpp)
-# instead of building it unoptimised with itself. The tag in .release makes a tree unpacked without them be unpacked again.
-set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-13")
+# CoN's fixes to the release, applied on unpacking (bozo_engine_fix): the window shows a 3D frame with the 2D
+# published with it, always (CoN publishes both every frame: the newest 2D over an older frame flickered between
+# screens); and present() calls the picture pass (bozo/con_picture.cpp) over the 3D, before ReShade and the 2D, in the
+# window and in captures; and the recompiled code's loads and stores have only the RAM case inline (a fifth off its
+# compile time, a quarter off its size); and a draw's depth is clamped, not wrapped: past the far distance (the over-
+# the-shoulder camera sees that far) it came round to the nearest, over everything; and anti-aliasing, texture
+# smoothing and upscaled textures are on until the player says otherwise, and the upscaled copies get a fine grain
+# where the texture has any; and a save replaces the old one only when the game closes the file, all of it written (it
+# was written over in place, 16 KB at a time), and a write the disk refuses is an error to the game, the old save
+# kept; and the level's meshes stay on the GPU and are lit there (Renderer::drawKept); and the recompiled code calls
+# the PS2 float arithmetic optimised (BOZO_OPS_CALLED, con_ops.cpp) instead of building it unoptimised with itself.
+# The tag in .release makes a tree unpacked without them be unpacked again.
+set(bozo_engine_want "${bozo_engine_version} ${bozo_engine_sha256} con-fixes-14")
 function(bozo_engine_fix file old new)
     file(READ "${file}" text)
     string(FIND "${text}" "${old}" at)
@@ -66,29 +65,6 @@ if(NOT bozo_engine_have STREQUAL bozo_engine_want)
     file(GLOB_RECURSE bozo_engine_files LIST_DIRECTORIES false "${bozo_engine_unpack}/*")
     file(TOUCH_NOCREATE ${bozo_engine_files})
     set(bozo_engine_src "${bozo_engine_unpack}/${bozo_engine_name}/runtime")
-    bozo_engine_fix("${bozo_engine_src}/app/panel.cpp"
-        "std::chrono::clock_cast<std::chrono::system_clock>(written)"
-        "std::chrono::time_point_cast<std::chrono::system_clock::duration>(\n            written - decltype(written)::clock::now() + std::chrono::system_clock::now())")
-    bozo_engine_fix("${bozo_engine_src}/libs/libraries_state.cpp"
-        "#include \"bozo/ee/dispatcher.h\""
-        "#include <algorithm>\n#include \"bozo/ee/dispatcher.h\"")
-    # clang/64-bit Windows: stops are thrown, not jumped (BozoEngine 0.7.64's ee/dispatcher.cpp fix).
-    string(CONCAT dispatcher_stops_new
-        "    // clang on 64-bit Windows comes back from __builtin_longjmp with the wrong frame pointer (the function's frame base\n"
-        "    // is offset from the address __builtin_setjmp saved, so this and ctx are read from the wrong slots): stops are\n"
-        "    // thrown there.\n"
-        "#if defined(__clang__) && defined(_WIN64)\n"
-        "    constexpr bool kStopsCanJump = false;\n"
-        "#else\n"
-        "    constexpr bool kStopsCanJump = true;\n"
-        "#endif\n\n"
-        "    // Its own function, not inlined: after the jump back nothing of runFrame's locals is relied on (only what was set")
-    bozo_engine_fix("${bozo_engine_src}/ee/dispatcher.cpp"
-        "    // Its own function, not inlined: after the jump back nothing of runFrame's locals is relied on (only what was set"
-        "${dispatcher_stops_new}")
-    bozo_engine_fix("${bozo_engine_src}/ee/dispatcher.cpp"
-        "        if (jumpStops)\n            ended = enterCatchingStops(ctx);"
-        "        if (jumpStops && kStopsCanJump)\n            ended = enterCatchingStops(ctx);")
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp"
         "if (interpolate && m_shown && m_shown->overlay && published && published->overlay == overlay)"
         "if (m_shown && m_shown->overlay)")
@@ -575,13 +551,12 @@ uniform int uUseQ;
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
     vCol = aCol;
-    vFog = aFog;
     vColScreen = aCol;
 ]==] [==[
     vCol = lightColour();
-    vFog = aFog;
     vColScreen = vCol;
 ]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" "    wCol = aCol * w;" "    wCol = lightColour() * w;")
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
     vUvQ = vec3(vec2(aUv.x * uUvMap.x + uUvMap.y, aUv.y * uUvMap.z + uUvMap.w) * q, q);
 ]==] [==[
@@ -597,8 +572,6 @@ uniform int uUseQ;
 ]==] [==[
         gl::GLuint vao = 0, vbo = 0;
         size_t vboBytes = 0;
-        gl::GLint locLight = -1, locLightBase = -1, locLightAt = -1, locLightColour = -1, locLightFalloff = -1, locLightFloor = -1,
-                   locMirror = -1, locReflect = -1;
         struct Kept
         {
             std::weak_ptr<const KeptMesh> mesh;
@@ -666,17 +639,28 @@ uniform int uUseQ;
         }
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
-            locM = g.GetUniformLocation(shader, "uM");
+        struct DrawProgram
+        {
+            gl::GLuint shader = 0;
 ]==] [==[
-            locM = g.GetUniformLocation(shader, "uM");
-            locLight = g.GetUniformLocation(shader, "uLight");
-            locLightBase = g.GetUniformLocation(shader, "uLightBase");
-            locLightAt = g.GetUniformLocation(shader, "uLightAt");
-            locLightColour = g.GetUniformLocation(shader, "uLightColour");
-            locLightFalloff = g.GetUniformLocation(shader, "uLightFalloff");
-            locLightFloor = g.GetUniformLocation(shader, "uLightFloor");
-            locMirror = g.GetUniformLocation(shader, "uMirror");
-            locReflect = g.GetUniformLocation(shader, "uReflect");
+        struct DrawProgram
+        {
+            gl::GLuint shader = 0;
+            gl::GLint locLight = -1, locLightBase = -1, locLightAt = -1, locLightColour = -1, locLightFalloff = -1, locLightFloor = -1,
+                      locMirror = -1, locReflect = -1;
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+                locM = g.GetUniformLocation(shader, "uM");
+]==] [==[
+                locM = g.GetUniformLocation(shader, "uM");
+                locLight = g.GetUniformLocation(shader, "uLight");
+                locLightBase = g.GetUniformLocation(shader, "uLightBase");
+                locLightAt = g.GetUniformLocation(shader, "uLightAt");
+                locLightColour = g.GetUniformLocation(shader, "uLightColour");
+                locLightFalloff = g.GetUniformLocation(shader, "uLightFalloff");
+                locLightFloor = g.GetUniformLocation(shader, "uLightFloor");
+                locMirror = g.GetUniformLocation(shader, "uMirror");
+                locReflect = g.GetUniformLocation(shader, "uReflect");
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
             for (auto &[copy, c] : sharedCopies)
@@ -696,28 +680,38 @@ uniform int uUseQ;
         const size_t bytes = frame->vertices.size() * sizeof(Vertex);
 ]==])
     bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
-            g.Uniform4fv(gpu.locM, 4, matrix);
+            g.Uniform4fv(program.locM, 4, matrix);
 ]==] [==[
-            g.Uniform4fv(gpu.locM, 4, matrix);
-            g.Uniform1i(gpu.locLight, batch.kept ? static_cast<int>(batch.light.kind) : 0);
-            g.Uniform1i(gpu.locMirror, batch.kept && batch.light.mirror ? 1 : 0);
+            g.Uniform4fv(program.locM, 4, matrix);
+            g.Uniform1i(program.locLight, batch.kept ? static_cast<int>(batch.light.kind) : 0);
+            g.Uniform1i(program.locMirror, batch.kept && batch.light.mirror ? 1 : 0);
             if (batch.kept && batch.light.mirror)
-                g.Uniform4fv(gpu.locReflect, 4, batch.light.reflect[0]);
+                g.Uniform4fv(program.locReflect, 4, batch.light.reflect[0]);
             if (batch.kept)
             {
                 gpu.bindKept(batch.kept);
                 if (batch.light.kind != KeptLight::Own)
                 {
-                    g.Uniform4fv(gpu.locLightBase, 1, batch.light.base);
-                    g.Uniform4fv(gpu.locLightAt, 4, batch.light.at[0]);
-                    g.Uniform4fv(gpu.locLightColour, 4, batch.light.colour[0]);
-                    g.Uniform4fv(gpu.locLightFalloff, 1, batch.light.falloff);
-                    g.Uniform4fv(gpu.locLightFloor, 1, batch.light.floor);
+                    g.Uniform4fv(program.locLightBase, 1, batch.light.base);
+                    g.Uniform4fv(program.locLightAt, 4, batch.light.at[0]);
+                    g.Uniform4fv(program.locLightColour, 4, batch.light.colour[0]);
+                    g.Uniform4fv(program.locLightFalloff, 1, batch.light.falloff);
+                    g.Uniform4fv(program.locLightFloor, 1, batch.light.floor);
                 }
             }
             else
                 g.BindVertexArray(gpu.vao);
 ]==])
+    # leastMove (frames between the game's) reads the batch's own corners: a kept mesh's are not in the frame's vertices.
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp" [==[
+            float least = -1.0f;
+]==] [==[
+            const std::vector<Vertex> &vertices = batch.kept ? batch.kept->vertices : frame.vertices;
+            float least = -1.0f;
+]==])
+    bozo_engine_fix("${bozo_engine_src}/render/present_gl.cpp"
+        "if (at >= frame.vertices.size() || !project(older, frame.vertices[at], ax, ay) || !project(batch.matrix, frame.vertices[at], bx, by) ||"
+        "if (at >= vertices.size() || !project(older, vertices[at], ax, ay) || !project(batch.matrix, vertices[at], bx, by) ||")
     bozo_engine_fix("${bozo_engine_src}/include/bozo/ops_fpu.h" [==[
     inline uint32_t expOf(uint32_t x) { return (x >> 23) & 0xFFu; }
 ]==] [==[
